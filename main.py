@@ -16,9 +16,7 @@ if __name__ == '__main__':
     file_name="E2M3A_CTD_2006_2023_TS"
     Dowloaded_file=ERDDAP_download(ERDDAP_url,file_name)
 
-    #path='G:\JULIEN\Julien\KSQ1\L1 code\Data'#Lab
-    path = 'G:\Julien\KSQ1\L1 code\KSQ1_L1_Codes\Data'#Smartworing
-
+    path = "Data"
     files_nc=search_nc(path)
 
     for file in files_nc:

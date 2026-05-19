@@ -1,0 +1,8 @@
+numpy
+pandas
+netCDF4
+os
+glob
+matplotlib
+requests
+pathlib
