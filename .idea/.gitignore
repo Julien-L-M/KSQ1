@@ -3,3 +3,13 @@
 /workspace.xml
 # Editor-based HTTP Client requests
 /httpRequests/
+
+# Virtual environment
+.venv/
+
+# PyCharm
+.idea/
+
+# Python cache
+__pycache__/
+*.pyc
