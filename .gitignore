@@ -13,3 +13,6 @@
 # Python cache
 __pycache__/
 *.pyc
+
+*.nc
+Test_data_South_Adriatic_E2M3A/
