@@ -8,6 +8,7 @@ import pandas as pd
 from matplotlib import pyplot as plt
 import requests
 from pathlib import Path
+import xarray as xr
 
 def ERDDAP_download(ERDDAP_url,file_name):
     url=ERDDAP_url+file_name+'.nc'
@@ -252,3 +253,21 @@ def Final_Figure(Time,Var,Check_GR,Check_SP,Check_ROC,Check_FL,Check_OU,Type):
     ax[5].plot(Time_OU_check, Var_OU_check, '.', color='grey',label='Outlier test detected values')
     ax[5].text(0.02, 0.9, nb_changes[4], transform=ax[5].transAxes, verticalalignment='top',bbox=dict(facecolor='white', alpha=0.8))
     plt.show()
+
+def QC_L1_netcdf(Time, Dict_Temp, Dict_Cnd, Dict_DOx, output_name):
+
+    Path("Data_L1").mkdir(exist_ok=True)
+
+    data_vars = {}
+    for Dict in [Dict_Temp, Dict_Cnd, Dict_DOx]:
+        for Var in Dict:
+            if "Check" in Var:
+                continue
+            data_vars[Var] = ("time", Dict[Var].values)
+
+    ds_out = xr.Dataset(data_vars=data_vars,coords={"time": Time})
+
+    output_path = "Data_L1/{}.nc".format(output_name)
+    ds_out.to_netcdf(output_path)
+
+    print("Saved L1 NetCDF file")

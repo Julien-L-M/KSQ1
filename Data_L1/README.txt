@@ -1,0 +1,1 @@
+This folder will contain the updated dataframe contituted of TEMP, CNDC and DOX with the original fags, flags after each step of this analysis and final QC_L1 flags.

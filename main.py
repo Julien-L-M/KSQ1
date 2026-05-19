@@ -7,7 +7,7 @@ import pandas as pd
 import netCDF4 as nc
 
 #Functions import
-from QC_L1_functions import ERDDAP_download,search_nc, variables_extraction,Basic_stats,Gross_Range_test,Spike_test,Rate_of_Change_test,Flat_Line_test,Outlier_test,Final_Figure
+from QC_L1_functions import ERDDAP_download,search_nc, variables_extraction,Basic_stats,Gross_Range_test,Spike_test,Rate_of_Change_test,Flat_Line_test,Outlier_test,Final_Figure,QC_L1_netcdf
 
 ###Opening of the NetCDF file###
 if __name__ == '__main__':
@@ -142,6 +142,9 @@ if __name__ == '__main__':
                 print('Variable: {}'.format(Var))
                 print(Dict)
                 Final_Figure(Time,Dict[Var],Dict[Var + "_Check_GR"],Dict[Var + "_Check_SP"],Dict[Var + "_Check_ROC"],Dict[Var + "_Check_FL"],Dict[Var + "_Check_OU"],Type)
-        apply_Figure(Dict_Temp, "TEMP")
-        apply_Figure(Dict_Temp, "CNDC")
-        apply_Figure(Dict_Temp, "DOX")
+        # apply_Figure(Dict_Temp, "TEMP")
+        # apply_Figure(Dict_Cnd, "CNDC")
+        # apply_Figure(Dict_DOx, "DOX")
+
+        output_name = "{}_L1_QC".format(file_name)
+        QC_L1_netcdf(Time, Dict_Temp, Dict_Cnd, Dict_DOx, output_name)
