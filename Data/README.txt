@@ -1,0 +1,1 @@
+This folder should contain the data downloaded by the operator on ERDDAP after running main.py.
