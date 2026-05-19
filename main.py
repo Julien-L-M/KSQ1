@@ -7,13 +7,17 @@ import pandas as pd
 import netCDF4 as nc
 
 #Functions import
-from QC_L1_functions import search_nc, variables_extraction,Basic_stats,Gross_Range_test,Spike_test,Rate_of_Change_test,Flat_Line_test,Outlier_test,Final_Figure
+from QC_L1_functions import ERDDAP_download,search_nc, variables_extraction,Basic_stats,Gross_Range_test,Spike_test,Rate_of_Change_test,Flat_Line_test,Outlier_test,Final_Figure
 
 ###Opening of the NetCDF file###
 if __name__ == '__main__':
 
+    ERDDAP_url="https://erddap.emso.eu/erddap/tabledap/"
+    file_name="E2M3A_CTD_2006_2023_TS"
+    Dowloaded_file=ERDDAP_download(ERDDAP_url,file_name)
+
     #path='G:\JULIEN\Julien\KSQ1\L1 code\Data'#Lab
-    path = 'G:\Julien\KSQ1\L1 code\Data'#Smartworing
+    path = 'G:\Julien\KSQ1\L1 code\KSQ1_L1_Codes\Data'#Smartworing
 
     files_nc=search_nc(path)
 
@@ -143,5 +147,3 @@ if __name__ == '__main__':
         apply_Figure(Dict_Temp, "TEMP")
         apply_Figure(Dict_Temp, "CNDC")
         apply_Figure(Dict_Temp, "DOX")
-
-rdftygio

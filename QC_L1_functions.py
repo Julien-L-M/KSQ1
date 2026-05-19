@@ -6,6 +6,21 @@ import os
 import glob
 import pandas as pd
 from matplotlib import pyplot as plt
+import requests
+from pathlib import Path
+
+def ERDDAP_download(ERDDAP_url,file_name):
+    url=ERDDAP_url+file_name+'.nc'
+    response = requests.get(url)
+    response.raise_for_status()
+    print(response)
+
+    Path('Data').mkdir(exist_ok=True)
+
+    with open("Data/{}.nc".format(file_name), "wb") as f:
+        f.write(response.content)
+
+    print("Download complete.")
 
 def search_nc(path):
     files_nc=[]
