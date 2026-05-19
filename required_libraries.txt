@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 numpy
 pandas
 netCDF4
@@ -6,13 +5,5 @@ os
 glob
 matplotlib
 requests
-=======
-numpy
-pandas
-netCDF4
-os
-glob
-matplotlib
-requests
->>>>>>> 46bb6e247f914afc5dba2566e944284fb417324f
 pathlib
+xarray
