@@ -1,28 +1,71 @@
 ### This code is the main part of the L1 QC for EMSO ERRDAP files
 ###code written by Julien Le Meur, jlemeur@ogs.it
+###edited by Beatrice Giambenedetti on June 2026, beatrice.giambenedetti@ingv.it
 
 #Libraries import
 import numpy as np
 import pandas as pd
 import netCDF4 as nc
+import logging
+from pathlib import Path
+
+#Log file settings
+Path("Logs").mkdir(exist_ok=True)
+
+logging.basicConfig(
+    filename="Logs/L1_QC_log.txt",
+    filemode="w",
+    level=logging.INFO,
+    format="%(asctime)s - %(levelname)s - %(message)s"
+)
+
+logger = logging.getLogger()
+
 
 #Functions import
 from QC_L1_functions import ERDDAP_download,search_nc, variables_extraction,Basic_stats,Gross_Range_test,Spike_test,Rate_of_Change_test,Flat_Line_test,Outlier_test,Final_Figure,QC_L1_netcdf
+
+#Settings
+GROSS_RANGE_LIMITS = {
+    "TEMP": {"min": 0, "max": 35},
+    "CNDC": {"min": 1, "max": 6.5},
+    "PSAL": {"min": 30, "max": 40},
+    "DOX": {"min": 0, "max": 500},
+}
+
+OUTLIER_CONFIG = {
+    "TEMP": {"window": "30D", "n_std": 3, "min_periods": 20},
+    "CNDC": {"window": "30D", "n_std": 3, "min_periods": 20},
+    "PSAL": {"window": "30D", "n_std": 3, "min_periods": 20},
+    "DOX": {"window": "30D", "n_std": 3, "min_periods": 20},
+}
 
 ###Opening of the NetCDF file###
 if __name__ == '__main__':
 
     ERDDAP_url="https://erddap.emso.eu/erddap/tabledap/"
     file_name="E2M3A_CTD_2006_2023_TS"
-    Dowloaded_file=ERDDAP_download(ERDDAP_url,file_name)
-
+    logger.info("Dataset: %s", file_name)
     path = "Data"
+
+    try:
+        Downloaded_file=ERDDAP_download(ERDDAP_url,file_name, logger)
+        logger.info("Downloaded file: %s", Downloaded_file)
+    except Exception as exc:
+        print("Download failed. Continuing with local NetCDF files in Data if available.")
+        print("Download error: {}".format(exc))
+        logger.warning("Download failed. Continuing with local NetCDF files in Data if available: %s", exc)
+
     files_nc=search_nc(path)
+    if not files_nc:
+        raise FileNotFoundError(
+            "No NetCDF files found in Data. Retry when ERDDAP is accessible or add a local .nc file to Data."
+        )
 
     for file in files_nc:
         ERRDAP_file=nc.Dataset(file)
         Time=pd.to_datetime(ERRDAP_file['time'][:],unit='s')
-        Dict_DOx, Dict_Temp, Dict_Cnd=variables_extraction(ERRDAP_file)
+        Dict_DOx, Dict_Temp, Dict_Cnd, Dict_Sal=variables_extraction(ERRDAP_file, logger)
 
         ###Basic statistics###
         for Var in Dict_DOx:
@@ -32,26 +75,29 @@ if __name__ == '__main__':
             if np.isnan(Dict_DOx[Var].values).all():
                 print('Only NaN values')
             else:
-                Basic_stats(Dict_DOx[Var])
+                Basic_stats(Dict_DOx[Var], logger)
             print('-----------------')
 
         ###Gross range test###
         def apply_GR(Dict, Type):
+            logger.info("Gross range limits: %s", GROSS_RANGE_LIMITS)
             for Var in list(Dict.keys()):
                 if Var.endswith('_QC') or Var.endswith('_QC_L1'):
                     continue
                 print('Variable: {}'.format(Var))
                 QC_var='{}_QC'.format(Var)
-                Dict[Var + "_QC_L1"],Check_GR = Gross_Range_test(Dict[Var],Dict[QC_var], Type)
+                Dict[Var + "_QC_L1"],Check_GR = Gross_Range_test(
+                    Dict[Var], Dict[QC_var], Type, GROSS_RANGE_LIMITS, logger)
                 Dict[Var + "_QC_L1"].name = Var + "_QC_L1"
 
-                Dict[Var + "_QC_L1_GR"]=Dict[Var + "_QC_L1"]
+                Dict[Var + "_QC_L1_GR"]=Dict[Var + "_QC_L1"].copy()
                 Dict[Var + "_QC_L1_GR"].name = Var + "_QC_L1_GR"
 
                 Dict[Var + "_Check_GR"] = Check_GR
         apply_GR(Dict_Temp, "TEMP")
         apply_GR(Dict_Cnd, "CNDC")
         apply_GR(Dict_DOx, "DOX")
+        apply_GR(Dict_Sal, "PSAL")
 
         print('------------------------------------------')
 
@@ -62,15 +108,16 @@ if __name__ == '__main__':
                     continue
                 print('Variable: {}'.format(Var))
                 QC_var = '{}_QC_L1'.format(Var)
-                Dict[QC_var],Check_SP=Spike_test(Dict[Var],Dict[QC_var],Type)
+                Dict[QC_var],Check_SP=Spike_test(Dict[Var],Dict[QC_var],Type, logger)
 
-                Dict[Var + "_QC_L1_SP"]=Dict[QC_var]
+                Dict[Var + "_QC_L1_SP"]=Dict[QC_var].copy()
                 Dict[Var + "_QC_L1_SP"].name = Var + "_QC_L1_SP"
 
                 Dict[Var + "_Check_SP"] = Check_SP
         apply_SP(Dict_Temp, "TEMP")
         apply_SP(Dict_Cnd, "CNDC")
         apply_SP(Dict_DOx, "DOX")
+        apply_SP(Dict_Sal, "PSAL")
 
         print('------------------------------------------')
 
@@ -81,15 +128,16 @@ if __name__ == '__main__':
                     continue
                 print('Variable: {}'.format(Var))
                 QC_var='{}_QC_L1'.format(Var)
-                Dict[QC_var],Check_ROC=Rate_of_Change_test(Dict[Var],Dict[QC_var],Type,Time_STD=24*7)
+                Dict[QC_var],Check_ROC=Rate_of_Change_test(Dict[Var],Dict[QC_var],Type,logger,Time_STD=24*7)
 
-                Dict[Var + "_QC_L1_ROC"]=Dict[QC_var]
+                Dict[Var + "_QC_L1_ROC"]=Dict[QC_var].copy()
                 Dict[Var + "_QC_L1_ROC"].name = Var + "_QC_L1_ROC"
 
                 Dict[Var + "_Check_ROC"] = Check_ROC
         apply_ROC(Dict_Temp, "TEMP")
         apply_ROC(Dict_Cnd, "CNDC")
         apply_ROC(Dict_DOx, "DOX")
+        apply_ROC(Dict_Sal, "PSAL")
 
         print('------------------------------------------')
 
@@ -100,9 +148,9 @@ if __name__ == '__main__':
                     continue
                 print('Variable: {}'.format(Var))
                 QC_var = '{}_QC_L1'.format(Var)
-                Dict[QC_var],Check_FL=Flat_Line_test(Dict[Var],Dict[QC_var],Type,n_same=5,epsilon=1e-6)
+                Dict[QC_var],Check_FL=Flat_Line_test(Dict[Var],Dict[QC_var],Type,logger,n_same=5,epsilon=1e-6)
 
-                Dict[Var + "_QC_L1_FL"]=Dict[QC_var]
+                Dict[Var + "_QC_L1_FL"]=Dict[QC_var].copy()
                 Dict[Var + "_QC_L1_FL"].name = Var + "_QC_L1_FL"
 
                 Dict[Var + "_Check_FL"] = Check_FL
@@ -114,24 +162,27 @@ if __name__ == '__main__':
         apply_FL(Dict_Temp, "TEMP")
         apply_FL(Dict_Cnd, "CNDC")
         apply_FL(Dict_DOx, "DOX")
+        apply_FL(Dict_Sal, "PSAL")
 
         print('------------------------------------------')
 
         def apply_OU(Dict,Type):
+            logger.info("Outlier config: %s", OUTLIER_CONFIG)
             for Var in list(Dict.keys()):
                 if "_QC" in Var or "Check" in Var:
                     continue
                 print('Variable: {}'.format(Var))
                 QC_var = '{}_QC_L1'.format(Var)
-                Dict[QC_var],Check_OU = Outlier_test(Time,Dict[Var], Dict[QC_var], Type, n_STD=3)
+                Dict[QC_var],Check_OU = Outlier_test(Time,Dict[Var], Dict[QC_var], Type, OUTLIER_CONFIG, logger)
 
-                Dict[Var + "_QC_L1_OU"]=Dict[QC_var]
+                Dict[Var + "_QC_L1_OU"]=Dict[QC_var].copy()
                 Dict[Var + "_QC_L1_OU"].name = Var + "_QC_L1_OU"
 
                 Dict[Var + "_Check_OU"] = Check_OU
         apply_OU(Dict_Temp, "TEMP")
         apply_OU(Dict_Cnd, "CNDC")
         apply_OU(Dict_DOx, "DOX")
+        apply_OU(Dict_Sal, "PSAL")
 
         print('------------------------------------------')
 
@@ -141,10 +192,11 @@ if __name__ == '__main__':
                     continue
                 print('Variable: {}'.format(Var))
                 print(Dict)
-                Final_Figure(Time,Dict[Var],Dict[Var + "_Check_GR"],Dict[Var + "_Check_SP"],Dict[Var + "_Check_ROC"],Dict[Var + "_Check_FL"],Dict[Var + "_Check_OU"],Type)
+                Final_Figure(Time,Dict[Var],Dict[Var + "_Check_GR"],Dict[Var + "_Check_SP"],Dict[Var + "_Check_ROC"],Dict[Var + "_Check_FL"],Dict[Var + "_Check_OU"],Type, logger)
         # apply_Figure(Dict_Temp, "TEMP")
         # apply_Figure(Dict_Cnd, "CNDC")
         # apply_Figure(Dict_DOx, "DOX")
 
         output_name = "{}_L1_QC".format(file_name)
-        QC_L1_netcdf(Time, Dict_Temp, Dict_Cnd, Dict_DOx, output_name)
+        logger.info("Saved output: %s", output_name)
+        QC_L1_netcdf(Time, Dict_Temp, Dict_Cnd, Dict_DOx, Dict_Sal, output_name, logger)

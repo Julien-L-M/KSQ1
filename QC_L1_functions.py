@@ -1,4 +1,6 @@
 ###code written by Julien Le Meur, jlemeur@ogs.it
+###edited by Beatrice Giambenedetti on June 2026, beatrice.giambenedetti@ingv.it
+
 
 #Libraries import
 import numpy as np
@@ -10,18 +12,28 @@ import requests
 from pathlib import Path
 import xarray as xr
 
-def ERDDAP_download(ERDDAP_url,file_name):
+def _series_from_nc_variable(var, name):
+    data = var[:]
+    if hasattr(data, "filled"):
+        data = data.astype(float).filled(np.nan)
+    return pd.Series(data, name=name)
+
+def ERDDAP_download(ERDDAP_url,file_name, logger):
     url=ERDDAP_url+file_name+'.nc'
-    response = requests.get(url)
+    response = requests.get(url, timeout=60)
     response.raise_for_status()
     print(response)
+    logger.info(response)
 
     Path('Data').mkdir(exist_ok=True)
+    output_path = Path("Data/{}.nc".format(file_name))
 
-    with open("Data/{}.nc".format(file_name), "wb") as f:
+    with open(output_path, "wb") as f:
         f.write(response.content)
 
     print("Download complete.")
+    logger.info("Download complete.")
+    return output_path
 
 def search_nc(path):
     files_nc=[]
@@ -33,12 +45,17 @@ def search_nc(path):
     files_nc.sort()
     return files_nc
 
-def variables_extraction(file):
-    Dict_DOx = {};Dict_Temp={};Dict_Cnd={}
+def variables_extraction(file, logger):
+    Dict_DOx = {}
+    Dict_Temp={}
+    Dict_Cnd={}
+    Dict_Sal = {}
+
     variable_types = {
         'SDN:P01::DOX': ('Oxygen', Dict_DOx),
         'SDN:P01::TEMP': ('Temperature', Dict_Temp),
-        'SDN:P01::CNDC': ('Conductivity', Dict_Cnd)
+        'SDN:P01::CNDC': ('Conductivity', Dict_Cnd),
+        'SDN:P01::PSAL': ('Salinity', Dict_Sal),
     }
     for var_name, var in file.variables.items():
         if not hasattr(var, 'sdn_parameter_urn'):
@@ -47,22 +64,23 @@ def variables_extraction(file):
         for var_id, (label, target_dict) in variable_types.items():
             if urn.startswith(var_id):
                 print('{0} data present in variable: {1}'.format(label,var_name))
-                data = var[:]
-                if hasattr(data, "filled"):
-                    data = data.filled(np.nan)
-                target_dict[var_name] = pd.Series(data, name=var_name)
-                if var_name + '_QC' in file.variables:
-                    qc_data = file.variables[var_name + '_QC'][:]
-                    if hasattr(qc_data, "filled"):
-                        qc_data = qc_data.filled(np.nan)
-                    target_dict[var_name + '_QC'] = pd.Series(qc_data, name=var_name + '_QC')
+                logger.info("{0} data present in variable: {1}".format(label,var_name))
+                target_dict[var_name] = _series_from_nc_variable(var, var_name)
+                qc_name = var_name + '_QC'
+                if qc_name in file.variables:
+                    target_dict[qc_name] = _series_from_nc_variable(file.variables[qc_name], qc_name)
+                else:
+                    target_dict[qc_name] = pd.Series(
+                        np.ones(len(target_dict[var_name]), dtype=int),
+                        name=qc_name
+                    )
                 break
-    return Dict_DOx, Dict_Temp, Dict_Cnd
+    return Dict_DOx, Dict_Temp, Dict_Cnd, Dict_Sal
 
-def Basic_stats(Var):
+def Basic_stats(Var, logger):
     Mean = np.nanmean(Var)
     Std = np.nanstd(Var)
-    Range=[np.min(Var), np.max(Var)]
+    Range=[np.nanmin(Var), np.nanmax(Var)]
     Quartile_1=Var.quantile(0.25)
     Median = Var.quantile(0.5)
     Quartile_2 = Var.quantile(0.75)
@@ -77,25 +95,28 @@ def Basic_stats(Var):
           'Second quartile (75%): ', Quartile_2, '\n'
           'Skewness: ', Skewness, '\n'
           'Kurtosis: ', Kurtosis, '\n')
+    logger.info(
+        "Mean: %s\nStandard deviation: %s\nRange: %s\nFirst quartile (25%%): %s\n"
+        "Median (50%%): %s\nSecond quartile (75%%): %s\nSkewness: %s\nKurtosis: %s",
+        Mean, Std, Range, Quartile_1, Median, Quartile_2, Skewness, Kurtosis
+    )
 
-def Gross_Range_test(Var,Var_QC,Type):
+def Gross_Range_test(Var, Var_QC, Type, limits, logger):
     GR = Var_QC.copy()
-    if Type == "TEMP":
-        probably_bad = (Var.values < 0) | (Var.values > 35)
-    elif Type == "CNDC":
-        probably_bad = (Var.values < 1) | (Var.values > 6.5)
-    elif Type == "DOX":
-        probably_bad = (Var.values < 0) | (Var.values > 8)
-    else:
-        raise ValueError("Unknown variable type: {}".format(Type))
-    GR[probably_bad] = 3
+
+    vmin = limits[Type]["min"]
+    vmax = limits[Type]["max"]
+
+    probably_bad = (Var.values < vmin) | (Var.values > vmax)
+    GR[probably_bad] = np.maximum(GR[probably_bad].fillna(1), 3)
 
     Changes = (Var_QC != GR).sum()
     print("Number of QC changes after Gross Range test: {}".format(Changes))
+    logger.info("Number of QC changes after Gross Range test: {}".format(Changes))
 
-    return GR,probably_bad
+    return GR, probably_bad
 
-def Spike_test(Var,Var_QC,Type):
+def Spike_test(Var,Var_QC,Type, logger):
     TS_flags_copy=Var_QC.copy()
 
     Previous_value = Var.shift(1)   # previous
@@ -112,14 +133,14 @@ def Spike_test(Var,Var_QC,Type):
 
     Check = SP > Threshold
 
-    TS_flags_copy[Check]=np.maximum(TS_flags_copy[Check], 3)
+    TS_flags_copy[Check]=np.maximum(TS_flags_copy[Check].fillna(1), 3)
 
     Changes = (Var_QC != TS_flags_copy).sum()
     print("Number of QC changes after Spike test: {}".format(Changes))
-
+    logger.info("Number of QC changes after Spike test: {}".format(Changes))
     return TS_flags_copy,Check
 
-def Rate_of_Change_test(Var, Var_QC, Type, Time_STD=24*7):
+def Rate_of_Change_test(Var, Var_QC, Type, logger, Time_STD=24*7):
     ###Quartod Version, using one week to compute standard deviation
 
     TS_flags_copy = Var_QC.copy()
@@ -129,20 +150,22 @@ def Rate_of_Change_test(Var, Var_QC, Type, Time_STD=24*7):
 
     ROC = np.abs(Tested_value - Previous_value)
 
-    Rolling_STD = Var.shift(1).rolling(window=Time_STD,min_periods=max(6, int(Time_STD / 2))).std()
+    min_periods = min(Time_STD, max(6, int(Time_STD / 2)))
+    Rolling_STD = Var.shift(1).rolling(window=Time_STD,min_periods=min_periods).std()
 
     Threshold = 3*Rolling_STD
     Check = ROC > Threshold
 
     Check = Check & Threshold.notna()
-    TS_flags_copy[Check] = np.maximum(TS_flags_copy[Check], 3)
+    TS_flags_copy[Check] = np.maximum(TS_flags_copy[Check].fillna(1), 3)
 
     Changes = (Var_QC != TS_flags_copy).sum()
     print("Number of QC changes after Rate of Change test: {0} / {1}".format(Changes,len(Var_QC)))
+    logger.info("Number of QC changes after Rate of Change test: {0} / {1}".format(Changes,len(Var_QC)))
 
     return TS_flags_copy,Check
 
-def Flat_Line_test(Var,Var_QC,Type,n_same=5,epsilon=1e-6):
+def Flat_Line_test(Var,Var_QC,Type, logger, n_same=5,epsilon=1e-6):
     ###Quartod adapted version of flat line test, epsilon can be adjusted
     ### The version presented here differs from the QARTOD manual, as ERDDAP time series are assumed to be of generally good quality.
     # Values may also have been rounded by the operator during post-processing, which can result in numerous false positives when applying the flat line test.
@@ -159,35 +182,42 @@ def Flat_Line_test(Var,Var_QC,Type,n_same=5,epsilon=1e-6):
 
     FL = FL & Var.shift(n_same).notna()
 
-    TS_flags_copy[FL] = np.maximum(TS_flags_copy[FL], 2)
+    TS_flags_copy[FL] = np.maximum(TS_flags_copy[FL].fillna(1), 2)
 
     Changes = (Var_QC != TS_flags_copy).sum()
 
     print("Number of QC changes after Flat_Line test: {0} / {1}: ".format(Changes, len(Var_QC)))
-
+    logger.info("Number of QC changes after Flat_Line test: {0} / {1}: ".format(Changes, len(Var_QC)))
     return TS_flags_copy,FL
 
-def Outlier_test(Time,Var,Var_QC,Type,n_STD):
+def Outlier_test(Time, Var, Var_QC, Type, config, logger):
+    window = config[Type]["window"]
+    n_STD = config[Type]["n_std"]
+    min_periods = config[Type]["min_periods"]
 
-    df_outlier_test=pd.DataFrame({'Time':Time,'Var':Var,"QC": Var_QC})
-    df_outlier_test.set_index('Time',inplace=True)
+    df = pd.DataFrame({
+        'Time': Time,
+        'Var': Var.values,
+        'QC': Var_QC.values,
+        '_original_order': np.arange(len(Var)),
+    })
+    df = df.set_index('Time').sort_index()
 
-    Rolling_mean=df_outlier_test.Var.rolling("7D",center=True).mean()
-    Rolling_STD=df_outlier_test.Var.rolling("7D",center=True).std()
+    rolling_mean = df.Var.rolling(window, center=True, min_periods=min_periods).mean()
+    rolling_std = df.Var.rolling(window, center=True, min_periods=min_periods).std()
 
-    Check = (np.abs(df_outlier_test.Var - Rolling_mean) > n_STD * Rolling_STD).fillna(False)
+    df["Check"] = (np.abs(df.Var - rolling_mean) > n_STD * rolling_std).fillna(False)
 
-    df_outlier_test.loc[Check, "QC"] = np.maximum(df_outlier_test.loc[Check, "QC"], 3)
+    df.loc[df["Check"], "QC"] = np.maximum(df.loc[df["Check"], "QC"].fillna(1), 3)
+    df = df.sort_values("_original_order")
 
-    Var_QC_df=pd.DataFrame({'Time':Time,"QC": Var_QC})
-    Var_QC_df.set_index('Time', inplace=True)
-
-    Changes = (Var_QC_df.QC != df_outlier_test.QC).sum()
+    Changes = (Var_QC.values != df.QC.values).sum()
     print("Number of QC changes after Outlier test: {}".format(Changes))
+    logger.info("Number of QC changes after Outlier test: {}".format(Changes))
 
-    return df_outlier_test.QC,Check
+    return pd.Series(df.QC.values, index=Var.index, name=Var_QC.name), pd.Series(df.Check.values, index=Var.index)
 
-def Final_Figure(Time,Var,Check_GR,Check_SP,Check_ROC,Check_FL,Check_OU,Type):
+def Final_Figure(Time,Var,Check_GR,Check_SP,Check_ROC,Check_FL,Check_OU,Type, logger):
     df_non_nan = pd.DataFrame({
         'Time': np.asarray(Time),
         'Var': np.asarray(Var),
@@ -201,6 +231,7 @@ def Final_Figure(Time,Var,Check_GR,Check_SP,Check_ROC,Check_FL,Check_OU,Type):
     df_non_nan = df_non_nan.set_index('Time').dropna(subset=['Var'])
     df_non_nan=df_non_nan.reset_index(drop=False)
     print(df_non_nan)
+    logger.info(df_non_nan)
 
     ###GR###
     Time_GR_check=df_non_nan.Time[df_non_nan.Check_GR]
@@ -254,12 +285,12 @@ def Final_Figure(Time,Var,Check_GR,Check_SP,Check_ROC,Check_FL,Check_OU,Type):
     ax[5].text(0.02, 0.9, nb_changes[4], transform=ax[5].transAxes, verticalalignment='top',bbox=dict(facecolor='white', alpha=0.8))
     plt.show()
 
-def QC_L1_netcdf(Time, Dict_Temp, Dict_Cnd, Dict_DOx, output_name):
+def QC_L1_netcdf(Time, Dict_Temp, Dict_Cnd, Dict_DOx, Dict_Sal, output_name, logger):
 
     Path("Data_L1").mkdir(exist_ok=True)
 
     data_vars = {}
-    for Dict in [Dict_Temp, Dict_Cnd, Dict_DOx]:
+    for Dict in [Dict_Temp, Dict_Cnd, Dict_DOx, Dict_Sal]:
         for Var in Dict:
             if "Check" in Var:
                 continue
@@ -271,3 +302,4 @@ def QC_L1_netcdf(Time, Dict_Temp, Dict_Cnd, Dict_DOx, output_name):
     ds_out.to_netcdf(output_path)
 
     print("Saved L1 NetCDF file")
+    logger.info("Saved L1 NetCDF file")
