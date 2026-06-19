@@ -1,0 +1,1 @@
+2026-06-19 12:37:45,227 - INFO - Skipping CNDC: CNDC is not processed at L2 because PSAL is used

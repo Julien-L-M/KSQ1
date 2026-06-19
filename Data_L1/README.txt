@@ -1,1 +1,1 @@
-This folder will contain the updated dataframe contituted of TEMP, CNDC and DOX with the original fags, flags after each step of this analysis and final QC_L1 flags.
+This folder contains L1 QC NetCDF files with TEMP, CNDC, PSAL, and DOX variables, original QC flags, per-test L1 flags, and final QC_L1 flags.

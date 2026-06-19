@@ -1,1 +1,1 @@
-This folder should contain the data downloaded by the operator on ERDDAP after running main.py.
+This folder contains raw ERDDAP NetCDF files downloaded or processed by main_L1.py.
