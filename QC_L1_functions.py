@@ -217,7 +217,7 @@ def Outlier_test(Time, Var, Var_QC, Type, config, logger):
 
     return pd.Series(df.QC.values, index=Var.index, name=Var_QC.name), pd.Series(df.Check.values, index=Var.index)
 
-def Final_Figure(Time,Var,Check_GR,Check_SP,Check_ROC,Check_FL,Check_OU,Type, logger):
+def Final_Figure(file_name,Time,Var,Check_GR,Check_SP,Check_ROC,Check_FL,Check_OU,Type, logger):
     df_non_nan = pd.DataFrame({
         'Time': np.asarray(Time),
         'Var': np.asarray(Var),
@@ -255,7 +255,7 @@ def Final_Figure(Time,Var,Check_GR,Check_SP,Check_ROC,Check_FL,Check_OU,Type, lo
     Time_OU_check = df_non_nan.Time[df_non_nan.Check_OU]
     Var_OU_check = df_non_nan.Var[df_non_nan.Check_OU]
 
-    nb_changes = ["Gross range: {}".format(np.sum(Check_GR)),
+    nb_changes = ["Initial data","Gross range: {}".format(np.sum(Check_GR)),
         "Spike: {}".format(np.sum(Check_SP)),
         "ROC: {}".format(np.sum(Check_ROC)),
         "Flat line: {}".format(np.sum(Check_FL)),
@@ -263,6 +263,7 @@ def Final_Figure(Time,Var,Check_GR,Check_SP,Check_ROC,Check_FL,Check_OU,Type, lo
 
     fig,ax=plt.subplots(6,1,figsize=(20,10),sharex=True)
     ax[0].plot(df_non_nan.Time,df_non_nan.Var,color='blue',label='Original Time series',linewidth=0.3)
+    ax[1].text(0.02, 0.9, nb_changes[0], transform=ax[1].transAxes, verticalalignment='top',bbox=dict(facecolor='white', alpha=0.8))
 
     ax[1].plot(df_non_nan.Time, df_non_nan.Var,color='blue',linewidth=0.3)
     ax[1].plot(Time_GR_check, Var_GR_check, '.', color='red',label='Gross Range test detected values')
@@ -283,6 +284,18 @@ def Final_Figure(Time,Var,Check_GR,Check_SP,Check_ROC,Check_FL,Check_OU,Type, lo
     ax[5].plot(df_non_nan.Time, df_non_nan.Var, color='blue',linewidth=0.3)
     ax[5].plot(Time_OU_check, Var_OU_check, '.', color='grey',label='Outlier test detected values')
     ax[5].text(0.02, 0.9, nb_changes[4], transform=ax[5].transAxes, verticalalignment='top',bbox=dict(facecolor='white', alpha=0.8))
+
+    for i in range(6):
+        if Type=='TEMP':
+            ax[i].set_ylabel('$T (°C)$')
+        elif Type=='CNDC':
+            ax[i].set_ylabel('$C (\\frac{S}{m})$')
+        elif Type=='DOX':
+            ax[i].set_ylabel('$DOx (\\frac{ml}{l})$')
+        if i==5:
+            ax[i].set_xlabel('Time')
+
+    ax[0].set_title('{0} - {1}'.format(file_name,Type))
     plt.show()
 
 def QC_L1_netcdf(Time, Dict_Temp, Dict_Cnd, Dict_DOx, Dict_Sal, output_name, logger):
