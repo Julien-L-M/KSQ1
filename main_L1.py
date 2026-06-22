@@ -192,10 +192,10 @@ if __name__ == '__main__':
                     continue
                 print('Variable: {}'.format(Var))
                 print(Dict)
-                Final_Figure(Time,Dict[Var],Dict[Var + "_Check_GR"],Dict[Var + "_Check_SP"],Dict[Var + "_Check_ROC"],Dict[Var + "_Check_FL"],Dict[Var + "_Check_OU"],Type, logger)
-        # apply_Figure(Dict_Temp, "TEMP")
-        # apply_Figure(Dict_Cnd, "CNDC")
-        # apply_Figure(Dict_DOx, "DOX")
+                Final_Figure(file_name,Time,Dict[Var],Dict[Var + "_Check_GR"],Dict[Var + "_Check_SP"],Dict[Var + "_Check_ROC"],Dict[Var + "_Check_FL"],Dict[Var + "_Check_OU"],Type, logger)
+        apply_Figure(Dict_Temp, "TEMP")
+        apply_Figure(Dict_Cnd, "CNDC")
+        apply_Figure(Dict_DOx, "DOX")
 
         output_name = "{}_L1_QC".format(file_name)
         logger.info("Saved output: %s", output_name)
