@@ -86,20 +86,91 @@ The L1 run log is saved as `Logs/L1_QC_log.txt`.
 L1_FILE = "Data_L1/E2M3A_CTD_2006_2023_TS_L1_QC.nc"
 ```
 
-4. Adjust `L2_CONFIG` in `main_L2.py` if scientific corrections or checks are needed.
-5. Run:
+4. Complete `L2_METADATA` with the site, instrument, operator, and QC date.
+5. Add one entry to `ANOMALIES` for every scientific decision. Each entry must
+   use the exact NetCDF variable name and exactly one sample scope.
+6. Run:
 
 ```powershell
 python main_L2.py
 ```
 
-The L2 workflow currently processes:
+The L2 workflow processes:
 
 - temperature (`TEMP`)
 - salinity (`PSAL`)
 - dissolved oxygen (`DOX`)
 
-Conductivity (`CNDC`) is intentionally not processed at L2 because salinity validation uses `PSAL`.
+Conductivity (`CNDC`) is intentionally not processed at L2 because salinity
+validation uses `PSAL`.
+
+### Individual anomaly records
+
+The following example corrects and re-flags one anomaly over an inclusive time
+range:
+
+```python
+ANOMALIES = [
+    {
+        "anomaly_number": "A-001",
+        "variable": "TEMP_SENSOR_01",
+        "start_time": "2021-06-01T00:00:00",
+        "end_time": "2021-06-30T23:59:59",
+        "evidence": ["calibration_or_cruise_report", "visual_inspection"],
+        "evidence_details": "Post-deployment calibration report CR-2021-04",
+        "description": "Stable positive sensor bias during deployment",
+        "correction_type": "offset",
+        "offset": -0.12,
+        "no_correction_reason": "not_applicable",
+        "qc_action": "good",
+        "scientific_justification": "The reference calibration quantified a +0.12 bias.",
+        "supporting_documents": ["CR-2021-04.pdf"],
+    }
+]
+```
+
+A scope can be an inclusive `start_time`/`end_time`, an inclusive
+`start_index`/`end_index`, or an explicit `indices` list. Do not combine scope
+styles in one anomaly.
+
+Supported evidence values are `l1_flag`, `visual_inspection`,
+`calibration_or_cruise_report`, `reference_samples`, `independent_instrument`,
+`climatology`, `expert_knowledge`, and `other`.
+
+Supported corrections are:
+
+- `none`: requires `no_correction_reason` set to `natural_variability` or
+  `insufficient_or_conflicting_evidence`.
+- `offset`: requires `offset`.
+- `linear_drift`: requires `drift_start` and `drift_end`.
+- `oxygen_adaptation_time`: only for dissolved oxygen; requires
+  `adaptation_time_seconds` and uses the first-order inverse response
+  approximation `x = y + tau * dy/dt`.
+- `time_shift`: requires `time_shift_seconds`. Positive values are added to the
+  source timestamps before interpolation onto the original time coordinate.
+
+The `qc_action` is one of `no_update`, `good`, `suspect`, `bad`, or `missing`.
+Deliberate operator decisions assign flags 1, 3, 4, or 9 exactly, so a
+scientifically justified L2 decision can improve an L1 flag. NaN observations
+always retain missing flag 9. If no input QC variable exists, the code uses flag
+0 (`no_qc_performed`) rather than assuming the observations are good. The
+`missing` action is accepted only for samples whose L2 value is already NaN;
+finite but scientifically invalid observations should use `bad`.
+
+### Optional external climatology
+
+Set `CLIMATOLOGY_CONFIG["enabled"]` to `True` and set `file` to a completed copy
+of `Data/climatology_template.csv`. Bounds can target an exact `variable`, or a
+parameter (`TEMP`, `PSAL`, or `DOX`) when `variable` is blank. Use one row per
+month; leave `month` blank for a bound that applies throughout the year. At least
+one of `climatology_min` and `climatology_max` is required.
+
+The climatology check is never enabled without the external file. Every
+contiguous failing period becomes an individually numbered `CLIM-*` audit
+record. The automatic check can assign `suspect` or `bad`, but it never improves
+an existing bad or missing flag.
+
+### Outputs and audit trail
 
 The L2 workflow:
 
@@ -107,8 +178,10 @@ The L2 workflow:
 - creates new L2 variables such as `{variable}_L2`
 - creates L2 QC flags such as `{variable}_QC_L2`
 - records total applied corrections in `{variable}_L2_total_correction`
-- records correction and check masks in variables such as `{variable}_L2_was_corrected`, `{variable}_L2_climatology_check`, and `{variable}_L2_correction_limit_check`
-- writes a CSV correction log
+- records correction, climatology, and anomaly-count arrays
+- writes one complete CSV row per explicit anomaly or contiguous climatology
+  failure, including evidence, description, decision, justification, scope,
+  correction parameters, flag counts, operator metadata, and supporting files
 
 L2 output is saved in `Data_L2/` with a name like:
 
@@ -116,4 +189,6 @@ L2 output is saved in `Data_L2/` with a name like:
 E2M3A_CTD_2006_2023_TS_L2_QC.nc
 ```
 
-The L2 run log is saved as `Logs/L2_QC_log.txt`, and the correction log is saved as `Logs/L2_correction_log.csv`.
+The run log is appended to `Logs/L2_QC_log.txt`. Anomaly records are appended to
+`Logs/L2_correction_log.csv`, preserving compatible earlier runs. The scientific
+record fields mirror `L2 Scientific quality control template.docx`.
