@@ -22,6 +22,8 @@ class L2WorkflowTests(unittest.TestCase):
             coords={"time": self.times},
             attrs={"site": "TEST-SITE", "instrument": "TEST-INSTRUMENT"},
         )
+        self.dataset["TEMP_SENSOR"].attrs["units"] = "degree_Celsius"
+        self.dataset["DOX_SENSOR"].attrs["units"] = "umol L-1"
         self.metadata = {
             "emso_site": "TEST-SITE",
             "instrument": "TEST-INSTRUMENT",
@@ -64,11 +66,20 @@ class L2WorkflowTests(unittest.TestCase):
             result["TEMP_SENSOR_QC_L2"].values[[1, 2]], [1, 1]
         )
         self.assertEqual(result["TEMP_SENSOR_QC_L2"].values[3], 9)
+        self.assertEqual(result["TEMP_SENSOR_QC_L2"].dtype, np.dtype("int8"))
         self.assertEqual(audit.loc[0, "anomaly_number"], "A-001")
         self.assertEqual(audit.loc[0, "n_selected"], 2)
         self.assertEqual(audit.loc[0, "n_corrected"], 2)
         self.assertEqual(audit.loc[0, "n_flags_changed"], 2)
         self.assertIn("CR-01.pdf", audit.loc[0, "supporting_documents"])
+        self.assertEqual(audit.loc[0, "variable_units"], "degree_Celsius")
+        self.assertEqual(len(audit.loc[0, "record_id"]), 64)
+        self.assertEqual(len(audit.loc[0, "decision_hash"]), 64)
+        self.assertTrue(result.attrs["L2_run_id"])
+        self.assertIn("L2 scientific QC", result.attrs["history"])
+        self.assertIn(
+            "TEMP_SENSOR_QC_L2", result["TEMP_SENSOR_L2"].attrs["ancillary_variables"]
+        )
 
     def test_linear_drift_only_changes_selected_period(self):
         anomaly = {
@@ -93,6 +104,49 @@ class L2WorkflowTests(unittest.TestCase):
         self.assertEqual(result["TEMP_SENSOR_L2"].values[4], 14.0)
         self.assertEqual(audit.loc[0, "n_corrected"], 2)
         self.assertEqual(audit.loc[0, "n_flags_changed"], 0)
+
+    def test_linear_drift_uses_elapsed_time_for_irregular_samples(self):
+        times = pd.DatetimeIndex(
+            pd.to_datetime(["2026-01-01", "2026-01-02", "2026-01-11"])
+        )
+        drift = main_L2._linear_drift(
+            (3,), 0, times, np.array([True, True, True]), 0.0, 10.0
+        )
+        np.testing.assert_allclose(drift, [0.0, 1.0, 10.0])
+
+    def test_undeclared_input_qc_value_is_rejected(self):
+        invalid = self.dataset.copy(deep=True)
+        invalid["TEMP_SENSOR_QC_L1"].values[0] = 127
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "invalid_L1_QC.nc"
+            invalid.to_netcdf(path)
+            with self.assertRaisesRegex(ValueError, "not declared"):
+                main_L2.run_l2_qc(path, metadata=self.metadata)
+
+    def test_declared_source_qc_extension_is_preserved(self):
+        extended = self.dataset.copy(deep=True)
+        extended["TEMP_SENSOR_QC_L1"].values[0] = 5
+        extended["TEMP_SENSOR_QC_L1"].attrs.update(
+            {
+                "flag_values": np.array([0, 1, 2, 3, 4, 5, 7, 8, 9]),
+                "flag_meanings": (
+                    "unknown good_data probably_good_data potentially_correctable_bad_data "
+                    "bad_data value_changed nominal_value interpolated_value missing_value"
+                ),
+                "conventions": "EMSO OceanSITES v1.4",
+            }
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "extended_L1_QC.nc"
+            extended.to_netcdf(path)
+            result, _ = main_L2.run_l2_qc(path, metadata=self.metadata)
+
+        self.assertEqual(result["TEMP_SENSOR_QC_L2"].values[0], 5)
+        self.assertIn(5, result["TEMP_SENSOR_QC_L2"].attrs["flag_values"])
+        self.assertEqual(
+            result["TEMP_SENSOR_QC_L2"].attrs["conventions"],
+            "EMSO OceanSITES v1.4",
+        )
 
     def test_incomplete_anomaly_is_rejected_before_processing(self):
         anomaly = {
@@ -132,6 +186,9 @@ class L2WorkflowTests(unittest.TestCase):
             "description": "Wrong variable correction",
             "correction_type": "oxygen_adaptation_time",
             "adaptation_time_seconds": 30,
+            "method_approved": True,
+            "smoothing_window": 3,
+            "max_gap_seconds": 7200,
             "no_correction_reason": "not_applicable",
             "qc_action": "no_update",
             "scientific_justification": "Test validation",
@@ -149,6 +206,9 @@ class L2WorkflowTests(unittest.TestCase):
             "description": "Oxygen sensor response lag",
             "correction_type": "oxygen_adaptation_time",
             "adaptation_time_seconds": 3600,
+            "method_approved": True,
+            "smoothing_window": 3,
+            "max_gap_seconds": 7200,
             "no_correction_reason": "not_applicable",
             "qc_action": "no_update",
             "scientific_justification": "Response time established by laboratory test",
@@ -160,6 +220,38 @@ class L2WorkflowTests(unittest.TestCase):
         self.assertEqual(result["DOX_SENSOR_L2"].values[5], 215.0)
         self.assertIn("adaptation_time_seconds", audit.loc[0, "correction_parameters"])
 
+    def test_oxygen_adaptation_requires_explicit_method_approval(self):
+        anomaly = {
+            "anomaly_number": "A-UNAPPROVED",
+            "variable": "DOX_SENSOR",
+            "indices": [1, 2],
+            "evidence": ["reference_samples"],
+            "description": "Oxygen sensor response lag",
+            "correction_type": "oxygen_adaptation_time",
+            "adaptation_time_seconds": 30,
+            "smoothing_window": 3,
+            "max_gap_seconds": 7200,
+            "no_correction_reason": "not_applicable",
+            "qc_action": "no_update",
+            "scientific_justification": "Method has not yet been approved",
+        }
+        with self.assertRaisesRegex(ValueError, "experimental"):
+            self._run([anomaly])
+
+    def test_oxygen_adaptation_does_not_differentiate_across_gaps(self):
+        times = pd.date_range("2026-01-01", periods=5, freq="h")
+        values = np.array([1.0, 2.0, np.nan, 100.0, 101.0])
+        corrected = main_L2._oxygen_adaptation_correction(
+            values,
+            pd.DatetimeIndex(times),
+            time_axis=0,
+            tau_seconds=3600,
+            smoothing_window=1,
+            max_gap_seconds=7200,
+        )
+        np.testing.assert_allclose(corrected[[0, 1, 3, 4]], [2.0, 3.0, 101.0, 102.0])
+        self.assertTrue(np.isnan(corrected[2]))
+
     def test_time_shift_uses_documented_sign_convention(self):
         anomaly = {
             "anomaly_number": "A-006",
@@ -170,6 +262,7 @@ class L2WorkflowTests(unittest.TestCase):
             "description": "Logger clock was one hour early",
             "correction_type": "time_shift",
             "time_shift_seconds": 3600,
+            "time_shift_mode": "resample_values_to_original_time",
             "no_correction_reason": "not_applicable",
             "qc_action": "no_update",
             "scientific_justification": "Clock comparison confirmed the offset",
@@ -179,6 +272,24 @@ class L2WorkflowTests(unittest.TestCase):
         self.assertEqual(result["DOX_SENSOR_L2"].values[1], 200.0)
         self.assertEqual(result["DOX_SENSOR_L2"].values[5], 210.0)
         self.assertIn("added to source timestamps", audit.loc[0, "correction_parameters"])
+
+    def test_dimension_selector_limits_anomaly_to_one_depth(self):
+        data = xr.DataArray(
+            np.ones((3, 2)),
+            dims=("time", "depth"),
+            coords={"time": self.times[:3], "depth": [10.0, 20.0]},
+            name="TEMP_GRID",
+        )
+        anomaly = {
+            "anomaly_number": "A-DEPTH",
+            "start_index": 0,
+            "end_index": 2,
+            "dimension_selectors": {"depth": {"values": [20.0]}},
+        }
+        scope, _, _, definition, _, _ = main_L2.build_scope(data, anomaly)
+        np.testing.assert_array_equal(scope[:, 0], [False, False, False])
+        np.testing.assert_array_equal(scope[:, 1], [True, True, True])
+        self.assertIn("dimension_selectors", definition)
 
     def test_external_climatology_logs_each_contiguous_period(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -191,7 +302,13 @@ class L2WorkflowTests(unittest.TestCase):
                     {
                         "parameter": "TEMP",
                         "variable": "TEMP_SENSOR",
+                        "emso_site": "TEST-SITE",
+                        "instrument": "TEST-INSTRUMENT",
                         "month": 1,
+                        "depth_min": np.nan,
+                        "depth_max": np.nan,
+                        "depth_units": np.nan,
+                        "units": "degree_Celsius",
                         "climatology_min": 10.5,
                         "climatology_max": 14.5,
                         "source": "Published monthly climatology",
@@ -216,7 +333,139 @@ class L2WorkflowTests(unittest.TestCase):
         self.assertEqual(set(climate_rows["source_evidence"]), {'["climatology"]'})
         self.assertEqual(result["TEMP_SENSOR_QC_L2"].values[0], 3)
         self.assertEqual(result["TEMP_SENSOR_QC_L2"].values[5], 3)
-        self.assertEqual(result["TEMP_SENSOR_L2_climatology_check"].values.sum(), 2)
+        np.testing.assert_array_equal(
+            result["TEMP_SENSOR_L2_climatology_check"].values,
+            [2, 1, 1, 0, 1, 2],
+        )
+        self.assertEqual(
+            result["TEMP_SENSOR_L2_climatology_check"].attrs["evaluated_count"], 5
+        )
+        self.assertIn("climatology_min", climate_rows.iloc[0]["correction_parameters"])
+
+    def test_multidimensional_failures_are_separate_regions(self):
+        failed = np.array(
+            [
+                [True, False],
+                [True, True],
+                [False, True],
+            ]
+        )
+        regions = list(main_L2._failure_regions(failed, time_axis=0))
+        self.assertEqual(len(regions), 2)
+        self.assertEqual(regions[0][3], (0,))
+        self.assertEqual(regions[1][3], (1,))
+
+    def test_climatology_depth_bounds_only_evaluate_matching_depth(self):
+        dataset = xr.Dataset(
+            {
+                "TEMP_GRID": (("time", "depth"), np.full((3, 2), 20.0)),
+                "TEMP_GRID_QC_L1": (("time", "depth"), np.ones((3, 2))),
+            },
+            coords={"time": self.times[:3], "depth": [10.0, 20.0]},
+            attrs={"site": "TEST-SITE", "instrument": "TEST-INSTRUMENT"},
+        )
+        dataset["TEMP_GRID"].attrs["units"] = "degree_Celsius"
+        dataset["depth"].attrs["standard_name"] = "depth"
+        dataset["depth"].attrs["units"] = "m"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dataset_path = root / "grid_L1_QC.nc"
+            climate_path = root / "climate.csv"
+            dataset.to_netcdf(dataset_path)
+            pd.DataFrame(
+                [
+                    {
+                        "parameter": "TEMP",
+                        "variable": "TEMP_GRID",
+                        "emso_site": "TEST-SITE",
+                        "instrument": "TEST-INSTRUMENT",
+                        "month": 1,
+                        "depth_min": 15,
+                        "depth_max": 25,
+                        "depth_units": "m",
+                        "units": "degree_Celsius",
+                        "climatology_min": 0,
+                        "climatology_max": 15,
+                        "source": "Depth climatology",
+                        "scientific_justification": "Validated depth-specific bound",
+                    }
+                ]
+            ).to_csv(climate_path, index=False)
+            result, audit = main_L2.run_l2_qc(
+                dataset_path,
+                metadata=self.metadata,
+                climatology_config={
+                    "enabled": True,
+                    "file": str(climate_path),
+                    "qc_action": "no_update",
+                },
+            )
+
+        status = result["TEMP_GRID_L2_climatology_check"].values
+        np.testing.assert_array_equal(status[:, 0], [0, 0, 0])
+        np.testing.assert_array_equal(status[:, 1], [2, 2, 2])
+        self.assertEqual(len(audit), 1)
+        self.assertEqual(audit.loc[0, "n_flags_changed"], 0)
+        self.assertIn('"depth_min": 15.0', audit.loc[0, "correction_parameters"])
+
+    def test_climatology_rejects_incompatible_units(self):
+        data = xr.DataArray(
+            [10.0],
+            dims=("time",),
+            coords={"time": self.times[:1]},
+            attrs={"units": "degree_Celsius"},
+            name="TEMP_SENSOR",
+        )
+        climatology = pd.DataFrame(
+            [
+                {
+                    "parameter": "TEMP",
+                    "variable": "TEMP_SENSOR",
+                    "emso_site": "TEST-SITE",
+                    "instrument": "TEST-INSTRUMENT",
+                    "month": 1,
+                    "depth_min": np.nan,
+                    "depth_max": np.nan,
+                    "depth_units": np.nan,
+                    "units": "kelvin",
+                    "climatology_min": 270,
+                    "climatology_max": 290,
+                    "source": "Test",
+                    "scientific_justification": "Test",
+                }
+            ]
+        )
+        metadata = {**self.metadata, "variable_units": "degree_Celsius"}
+        with self.assertRaisesRegex(ValueError, "do not match"):
+            main_L2.climatology_bounds(data, "TEMP", climatology, metadata)
+
+    def test_output_bundle_rejects_duplicate_audit_record(self):
+        anomaly = {
+            "anomaly_number": "A-DUPLICATE",
+            "variable": "TEMP_SENSOR",
+            "indices": [0],
+            "evidence": ["visual_inspection"],
+            "description": "One documented decision",
+            "correction_type": "none",
+            "no_correction_reason": "natural_variability",
+            "qc_action": "no_update",
+            "scientific_justification": "Confirmed as natural variability",
+        }
+        result, audit = self._run([anomaly])
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "output.nc"
+            log = Path(tmp) / "audit.csv"
+            main_L2.write_output_bundle(result, audit, output, log)
+            with xr.open_dataset(output) as reopened:
+                self.assertEqual(reopened.attrs["L2_run_id"], audit.loc[0, "run_id"])
+                self.assertEqual(reopened["TEMP_SENSOR_QC_L2"].dtype, np.dtype("float32"))
+                self.assertEqual(
+                    reopened["TEMP_SENSOR_QC_L2"].encoding["_FillValue"], np.int8(-128)
+                )
+            persisted_audit = pd.read_csv(log)
+            self.assertEqual(persisted_audit.loc[0, "run_id"], audit.loc[0, "run_id"])
+            with self.assertRaisesRegex(ValueError, "already exist"):
+                main_L2.write_output_bundle(result, audit, output, log)
 
 
 if __name__ == "__main__":

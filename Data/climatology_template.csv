@@ -1,1 +1,1 @@
-parameter,variable,month,climatology_min,climatology_max,source,scientific_justification
+parameter,variable,emso_site,instrument,month,depth_min,depth_max,depth_units,units,climatology_min,climatology_max,source,scientific_justification
