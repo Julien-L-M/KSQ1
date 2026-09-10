@@ -255,7 +255,8 @@ def Final_Figure(file_name,Time,Var,Check_GR,Check_SP,Check_ROC,Check_FL,Check_O
     Time_OU_check = df_non_nan.Time[df_non_nan.Check_OU]
     Var_OU_check = df_non_nan.Var[df_non_nan.Check_OU]
 
-    nb_changes = ["Initial data","Gross range: {}".format(np.sum(Check_GR)),
+    nb_changes = ["Initial data: {}".format(len(df_non_nan)),
+        "Gross range: {}".format(np.sum(Check_GR)),
         "Spike: {}".format(np.sum(Check_SP)),
         "ROC: {}".format(np.sum(Check_ROC)),
         "Flat line: {}".format(np.sum(Check_FL)),
@@ -263,35 +264,37 @@ def Final_Figure(file_name,Time,Var,Check_GR,Check_SP,Check_ROC,Check_FL,Check_O
 
     fig,ax=plt.subplots(6,1,figsize=(20,10),sharex=True)
     ax[0].plot(df_non_nan.Time,df_non_nan.Var,color='blue',label='Original Time series',linewidth=0.3)
-    ax[1].text(0.02, 0.9, nb_changes[0], transform=ax[1].transAxes, verticalalignment='top',bbox=dict(facecolor='white', alpha=0.8))
+    ax[0].text(0.02, 0.9, nb_changes[0], transform=ax[0].transAxes, verticalalignment='top',bbox=dict(facecolor='white', alpha=0.8))
 
     ax[1].plot(df_non_nan.Time, df_non_nan.Var,color='blue',linewidth=0.3)
     ax[1].plot(Time_GR_check, Var_GR_check, '.', color='red',label='Gross Range test detected values')
-    ax[1].text(0.02, 0.9,nb_changes[0],transform=ax[1].transAxes,verticalalignment='top',bbox=dict(facecolor='white',alpha=0.8))
+    ax[1].text(0.02, 0.9,nb_changes[1],transform=ax[1].transAxes,verticalalignment='top',bbox=dict(facecolor='white',alpha=0.8))
 
     ax[2].plot(df_non_nan.Time, df_non_nan.Var, color='blue',linewidth=0.3)
     ax[2].plot(Time_SP_check, Var_SP_check, '.', color='green',label='Spike test detected values')
-    ax[2].text(0.02, 0.9, nb_changes[1], transform=ax[2].transAxes, verticalalignment='top',bbox=dict(facecolor='white', alpha=0.8))
+    ax[2].text(0.02, 0.9, nb_changes[2], transform=ax[2].transAxes, verticalalignment='top',bbox=dict(facecolor='white', alpha=0.8))
 
     ax[3].plot(df_non_nan.Time, df_non_nan.Var,  color='blue',linewidth=0.3)
     ax[3].plot(Time_ROC_check, Var_ROC_check, '.', color='black',label='Rate Of Change test detected values')
-    ax[3].text(0.02, 0.9, nb_changes[2], transform=ax[3].transAxes, verticalalignment='top',bbox=dict(facecolor='white', alpha=0.8))
+    ax[3].text(0.02, 0.9, nb_changes[3], transform=ax[3].transAxes, verticalalignment='top',bbox=dict(facecolor='white', alpha=0.8))
 
     ax[4].plot(df_non_nan.Time, df_non_nan.Var, color='blue',linewidth=0.3)
     ax[4].plot(Time_FL_check, Var_FL_check, '.', color='orange',label='Flat Line test detected values')
-    ax[4].text(0.02, 0.9, nb_changes[3], transform=ax[4].transAxes, verticalalignment='top',bbox=dict(facecolor='white', alpha=0.8))
+    ax[4].text(0.02, 0.9, nb_changes[4], transform=ax[4].transAxes, verticalalignment='top',bbox=dict(facecolor='white', alpha=0.8))
 
     ax[5].plot(df_non_nan.Time, df_non_nan.Var, color='blue',linewidth=0.3)
     ax[5].plot(Time_OU_check, Var_OU_check, '.', color='grey',label='Outlier test detected values')
-    ax[5].text(0.02, 0.9, nb_changes[4], transform=ax[5].transAxes, verticalalignment='top',bbox=dict(facecolor='white', alpha=0.8))
+    ax[5].text(0.02, 0.9, nb_changes[5], transform=ax[5].transAxes, verticalalignment='top',bbox=dict(facecolor='white', alpha=0.8))
 
+    ylabels = {
+        'TEMP': '$T$ (°C)',
+        'CNDC': '$C$ (S m$^{-1}$)',
+        'DOX': 'Dissolved oxygen (ml l$^{-1}$)',
+        'PSAL': 'Practical salinity',
+    }
     for i in range(6):
-        if Type=='TEMP':
-            ax[i].set_ylabel('$T (°C)$')
-        elif Type=='CNDC':
-            ax[i].set_ylabel('$C (\\frac{S}{m})$')
-        elif Type=='DOX':
-            ax[i].set_ylabel('$DOx (\\frac{ml}{l})$')
+        if Type in ylabels:
+            ax[i].set_ylabel(ylabels[Type])
         if i==5:
             ax[i].set_xlabel('Time')
 

@@ -196,6 +196,7 @@ if __name__ == '__main__':
         apply_Figure(Dict_Temp, "TEMP")
         apply_Figure(Dict_Cnd, "CNDC")
         apply_Figure(Dict_DOx, "DOX")
+        apply_Figure(Dict_Sal, "PSAL")
 
         output_name = "{}_L1_QC".format(file_name)
         logger.info("Saved output: %s", output_name)
