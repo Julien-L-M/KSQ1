@@ -9,12 +9,15 @@ can identify and document additional suspect periods.
 
 from __future__ import annotations
 
+import argparse
 import json
 import logging
 import hashlib
+import os
 import re
 import uuid
 from datetime import datetime, timezone
+from numbers import Integral
 from pathlib import Path
 
 import numpy as np
@@ -55,6 +58,11 @@ CLIMATOLOGY_CONFIG = {
 }
 
 CLIMATOLOGY_CHECK = {"not_evaluated": 0, "passed": 1, "failed": 2}
+
+# Derivative/interpolation candidates use all samples in the same series, but
+# only values inside the anomaly scope are replaced. This avoids artificial
+# edges at the scope boundary and is recorded in every affected audit entry.
+CORRECTION_BOUNDARY_POLICY = "full_series_context"
 
 
 # EMSO/OceanSITES-style flag values used by this workflow.
@@ -187,6 +195,23 @@ def _split_attribute_values(value):
     return list(np.asarray(value).reshape(-1))
 
 
+def _strict_integer(value, label):
+    """Return an integer without accepting lossy or surprising coercions."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, Integral):
+        raise ValueError(f"{label} must be an integer")
+    return int(value)
+
+
+def _strict_indices(values, label):
+    """Validate an explicit one-dimensional collection of integer indices."""
+    array = np.asarray(values, dtype=object)
+    if array.ndim != 1:
+        raise ValueError(f"{label} must be a one-dimensional list of integers")
+    return np.asarray(
+        [_strict_integer(value, f"{label} value") for value in array], dtype=np.intp
+    )
+
+
 def qc_output_attributes(source_qc=None):
     """Build a declared QC convention, preserving a valid source extension."""
     meanings = {value: OCEANSITES_QC_MEANINGS[value] for value in DEFAULT_QC_VALUES}
@@ -204,7 +229,10 @@ def qc_output_attributes(source_qc=None):
                     f"{source_qc.name}: flag_values and flag_meanings must be supplied together"
                 )
             try:
-                values = [int(value) for value in _split_attribute_values(raw_values)]
+                values = [
+                    _strict_integer(value, f"{source_qc.name}: flag_values entry")
+                    for value in _split_attribute_values(raw_values)
+                ]
             except (TypeError, ValueError) as exc:
                 raise ValueError(f"{source_qc.name}: invalid flag_values attribute") from exc
             if isinstance(raw_meanings, str):
@@ -223,6 +251,11 @@ def qc_output_attributes(source_qc=None):
                 )
             if any(value < 0 or value > 9 for value in values):
                 raise ValueError(f"{source_qc.name}: QC flags must be between 0 and 9")
+            if len(values) != len(set(values)):
+                raise ValueError(f"{source_qc.name}: duplicate QC flag values are ambiguous")
+            normalized_names = [name.casefold() for name in names]
+            if len(normalized_names) != len(set(normalized_names)):
+                raise ValueError(f"{source_qc.name}: duplicate QC flag meanings are ambiguous")
             meanings.update(dict(zip(values, names)))
 
     values = sorted(meanings)
@@ -434,12 +467,31 @@ def _time_dimension(data_array):
 def _time_values(data_array, time_dim):
     if time_dim not in data_array.coords:
         raise ValueError(f"Variable {data_array.name!r} has no coordinate for {time_dim!r}")
-    times = pd.DatetimeIndex(pd.to_datetime(data_array[time_dim].values))
+    # NetCDF datetime64 coordinates have no timezone. Treat them as UTC and
+    # normalize aware inputs to the same UTC-naive representation for matching.
+    times = pd.DatetimeIndex(
+        pd.to_datetime(data_array[time_dim].values, utc=True)
+    ).tz_localize(None)
     if times.hasnans or not times.is_monotonic_increasing or times.has_duplicates:
         raise ValueError(
             f"Variable {data_array.name!r} requires finite, increasing, unique timestamps"
         )
     return times
+
+
+def _scope_timestamp(value, default, label):
+    """Normalize a scope boundary to UTC-naive, matching NetCDF datetime64."""
+    if value is None or not _nonempty(value):
+        return default
+    try:
+        timestamp = pd.Timestamp(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{label} must be a valid timestamp") from exc
+    if pd.isna(timestamp):
+        raise ValueError(f"{label} must be a valid timestamp")
+    if timestamp.tzinfo is not None:
+        timestamp = timestamp.tz_convert("UTC").tz_localize(None)
+    return timestamp
 
 
 def build_scope(data_array, anomaly):
@@ -451,21 +503,35 @@ def build_scope(data_array, anomaly):
     selected_time = np.zeros(n_time, dtype=bool)
 
     if anomaly.get("indices") is not None:
-        indices = np.asarray(anomaly["indices"], dtype=int)
+        indices = _strict_indices(
+            anomaly["indices"], f"Anomaly {anomaly['anomaly_number']}: indices"
+        )
         if np.any(indices < 0) or np.any(indices >= n_time):
             raise IndexError(f"Anomaly {anomaly['anomaly_number']}: index outside time axis")
         selected_time[indices] = True
         definition = {"indices": indices.tolist()}
     elif anomaly.get("start_index") is not None or anomaly.get("end_index") is not None:
-        start = int(anomaly.get("start_index", 0))
-        end = int(anomaly.get("end_index", n_time - 1))
+        start = _strict_integer(
+            anomaly.get("start_index", 0),
+            f"Anomaly {anomaly['anomaly_number']}: start_index",
+        )
+        end = _strict_integer(
+            anomaly.get("end_index", n_time - 1),
+            f"Anomaly {anomaly['anomaly_number']}: end_index",
+        )
         if start < 0 or end >= n_time or end < start:
             raise IndexError(f"Anomaly {anomaly['anomaly_number']}: invalid index range")
         selected_time[start : end + 1] = True
         definition = {"start_index": start, "end_index": end}
     else:
-        start = pd.Timestamp(anomaly.get("start_time", times.min()))
-        end = pd.Timestamp(anomaly.get("end_time", times.max()))
+        start = _scope_timestamp(
+            anomaly.get("start_time"), times.min(),
+            f"Anomaly {anomaly['anomaly_number']}: start_time",
+        )
+        end = _scope_timestamp(
+            anomaly.get("end_time"), times.max(),
+            f"Anomaly {anomaly['anomaly_number']}: end_time",
+        )
         if end < start:
             raise ValueError(f"Anomaly {anomaly['anomaly_number']}: end_time precedes start_time")
         selected_time = np.asarray((times >= start) & (times <= end))
@@ -525,7 +591,10 @@ def build_scope(data_array, anomaly):
             )
         selected_dimension = np.zeros(len(coordinate_values), dtype=bool)
         if "indices" in selector:
-            dimension_indices = np.asarray(selector["indices"], dtype=int)
+            dimension_indices = _strict_indices(
+                selector["indices"],
+                f"Anomaly {anomaly['anomaly_number']}: {coordinate_name} selector indices",
+            )
             if np.any(dimension_indices < 0) or np.any(dimension_indices >= len(coordinate_values)):
                 raise IndexError(
                     f"Anomaly {anomaly['anomaly_number']}: selector index outside "
@@ -571,6 +640,22 @@ def _coerce_input_flags(flag_values, data_values, allowed_flags=DEFAULT_QC_VALUE
     flags = np.where(np.isfinite(numeric), numeric, QC_FLAGS["no_qc"]).astype(np.int8)
     flags[~np.isfinite(data_values)] = QC_FLAGS["missing"]
     return flags
+
+
+def _aligned_qc_values(source_qc, template):
+    """Align a source QC array by named dimensions before reading its values."""
+    if source_qc.dims != template.dims:
+        if len(source_qc.dims) != len(template.dims) or set(source_qc.dims) != set(
+            template.dims
+        ):
+            raise ValueError(
+                f"{source_qc.name} dimensions {source_qc.dims} do not match "
+                f"{template.name} dimensions {template.dims}"
+            )
+        source_qc = source_qc.transpose(*template.dims)
+    if source_qc.shape != template.shape:
+        raise ValueError(f"{source_qc.name} shape does not match {template.name}")
+    return source_qc.values
 
 
 def _apply_qc_action(flags, action, scope, finite_data):
@@ -743,6 +828,11 @@ def apply_anomaly_correction(values, anomaly, scope, time_axis, times):
             "smoothing_window": smoothing_window,
             "smoothing_method": "centered rolling mean",
             "max_gap_seconds": max_gap_seconds,
+            "boundary_policy": CORRECTION_BOUNDARY_POLICY,
+            "boundary_effect": (
+                "candidate uses neighboring samples outside the anomaly scope; "
+                "replacement remains restricted to the scope"
+            ),
         }
     elif correction_type == "time_shift":
         shift = float(anomaly["time_shift_seconds"])
@@ -752,6 +842,11 @@ def apply_anomaly_correction(values, anomaly, scope, time_axis, times):
             "time_shift_mode": anomaly["time_shift_mode"],
             "sign_convention": "seconds added to source timestamps before interpolation",
             "edge_policy": "retain original value where interpolation is unavailable",
+            "boundary_policy": CORRECTION_BOUNDARY_POLICY,
+            "boundary_effect": (
+                "candidate uses neighboring samples outside the anomaly scope; "
+                "replacement remains restricted to the scope"
+            ),
         }
     else:  # Protected by validate_anomalies.
         raise ValueError(f"Unsupported correction_type: {correction_type}")
@@ -1198,11 +1293,11 @@ def run_l2_qc(
         if qc_l1_name in ds:
             qc_source = qc_l1_name
             source_qc = ds[qc_l1_name]
-            qc_input = source_qc.values
+            qc_input = _aligned_qc_values(source_qc, template)
         elif qc_fallback_name in ds:
             qc_source = qc_fallback_name
             source_qc = ds[qc_fallback_name]
-            qc_input = source_qc.values
+            qc_input = _aligned_qc_values(source_qc, template)
         else:
             qc_source = "generated_no_qc_flags"
             source_qc = None
@@ -1462,6 +1557,219 @@ def output_path_for(l1_file):
     return OUTDIR / name
 
 
+CONFIG_KEYS = {
+    "schema_version",
+    "input_file",
+    "output_file",
+    "correction_log",
+    "metadata",
+    "anomalies",
+    "climatology",
+}
+
+
+def _read_config_document(path):
+    """Read JSON or YAML without making YAML a requirement for JSON users."""
+    path = Path(path)
+    suffix = path.suffix.lower()
+    if suffix == ".json":
+        with path.open(encoding="utf-8") as stream:
+            return json.load(stream)
+    if suffix in {".yaml", ".yml"}:
+        try:
+            import yaml
+        except ImportError as exc:
+            raise RuntimeError(
+                "YAML configuration requires PyYAML; install required_libraries_L2.txt "
+                "or use a .json configuration"
+            ) from exc
+        with path.open(encoding="utf-8") as stream:
+            return yaml.safe_load(stream)
+    raise ValueError("L2 configuration must use a .json, .yaml, or .yml extension")
+
+
+def _write_config_document(document, path):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.suffix.lower() == ".json":
+        with path.open("w", encoding="utf-8", newline="\n") as stream:
+            json.dump(document, stream, indent=2, ensure_ascii=False)
+            stream.write("\n")
+        return
+    if path.suffix.lower() in {".yaml", ".yml"}:
+        try:
+            import yaml
+        except ImportError as exc:
+            raise RuntimeError(
+                "YAML configuration requires PyYAML; install required_libraries_L2.txt "
+                "or generate a .json configuration"
+            ) from exc
+        with path.open("w", encoding="utf-8", newline="\n") as stream:
+            yaml.safe_dump(document, stream, sort_keys=False, allow_unicode=True)
+        return
+    raise ValueError("Starter configuration must use a .json, .yaml, or .yml extension")
+
+
+def _config_relative_path(value, base_dir):
+    if value is None or str(value).strip() == "":
+        return None
+    path = Path(value)
+    return path if path.is_absolute() else base_dir / path
+
+
+def load_l2_config(path):
+    """Load and validate a user configuration, resolving paths beside it."""
+    config_path = Path(path).resolve()
+    document = _read_config_document(config_path)
+    if not isinstance(document, dict):
+        raise ValueError("L2 configuration must contain a mapping at its top level")
+    unknown = set(document) - CONFIG_KEYS
+    if unknown:
+        raise ValueError(f"Unknown L2 configuration fields: {sorted(unknown)}")
+    if document.get("schema_version", 1) != 1:
+        raise ValueError("Unsupported L2 configuration schema_version; expected 1")
+    if not _nonempty(document.get("input_file")):
+        raise ValueError("L2 configuration requires input_file")
+    if not isinstance(document.get("metadata", {}), dict):
+        raise ValueError("L2 configuration metadata must be a mapping")
+    if not isinstance(document.get("anomalies", []), list):
+        raise ValueError("L2 configuration anomalies must be a list")
+    if not isinstance(document.get("climatology", {}), dict):
+        raise ValueError("L2 configuration climatology must be a mapping")
+
+    base_dir = config_path.parent
+    input_file = _config_relative_path(document["input_file"], base_dir)
+    output_file = _config_relative_path(document.get("output_file"), base_dir)
+    if output_file is None:
+        output_file = base_dir / OUTDIR / output_path_for(input_file).name
+    correction_log = _config_relative_path(document.get("correction_log"), base_dir)
+    if correction_log is None:
+        correction_log = base_dir / LOGDIR / "L2_correction_log.csv"
+    climatology = dict(document.get("climatology") or {"enabled": False})
+    if climatology.get("file"):
+        climatology["file"] = str(_config_relative_path(climatology["file"], base_dir))
+    return {
+        "input_file": input_file,
+        "output_file": output_file,
+        "correction_log": correction_log,
+        "metadata": dict(document.get("metadata") or {}),
+        "anomalies": list(document.get("anomalies") or []),
+        "climatology": climatology,
+    }
+
+
+def generate_starter_config(l1_file, destination):
+    """Create a safe starter configuration populated from dataset metadata."""
+    l1_file = Path(l1_file).resolve()
+    destination = Path(destination).resolve()
+    if not l1_file.is_file():
+        raise FileNotFoundError(f"L1 file not found: {l1_file}")
+    if destination.exists():
+        raise FileExistsError(
+            f"Refusing to overwrite existing configuration: {destination}"
+        )
+    with xr.open_dataset(l1_file) as ds:
+        variables = _data_variables(ds)
+        metadata = resolve_metadata(ds, {}, l1_file)
+        variable_units = {
+            name: str(ds[name].attrs.get("units", "")) for name in variables
+        }
+        variable_instruments = {
+            name: str(
+                ds[name].attrs.get("instrument", ds[name].attrs.get("sensor_model", ""))
+            )
+            for name in variables
+        }
+
+    relative_input = os.path.relpath(l1_file, destination.parent)
+    output_name = output_path_for(l1_file).name
+    document = {
+        "schema_version": 1,
+        "input_file": relative_input,
+        "output_file": str(Path("Data_L2") / output_name),
+        "correction_log": str(Path("Logs") / "L2_correction_log.csv"),
+        "metadata": {
+            "emso_site": metadata.get("emso_site", ""),
+            "instrument": metadata.get("instrument", ""),
+            "data_operator": "",
+            "qc_date": "",
+            "variable_units": variable_units,
+            "variable_instruments": variable_instruments,
+        },
+        "anomalies": [],
+        "climatology": {
+            "enabled": False,
+            "file": None,
+            "qc_action": "no_update",
+        },
+    }
+    _write_config_document(document, destination)
+    return document
+
+
+def preflight_l2_run(config):
+    """Fully validate and calculate an L2 run without writing output files."""
+    input_file = Path(config["input_file"]).resolve()
+    output_file = Path(config["output_file"]).resolve()
+    correction_log = Path(config["correction_log"]).resolve()
+    if len({input_file, output_file, correction_log}) != 3:
+        raise ValueError("input_file, output_file, and correction_log must be different paths")
+    ds_l2, log_df = run_l2_qc(
+        config["input_file"],
+        anomalies=config["anomalies"],
+        metadata=config["metadata"],
+        climatology_config=config["climatology"],
+    )
+    data_variables = _data_variables(ds_l2)
+    decisions = []
+    for _, record in log_df.iterrows():
+        parameters = json.loads(record["correction_parameters"] or "{}")
+        decisions.append(
+            {
+                "anomaly_number": record["anomaly_number"],
+                "variable": record["variable"],
+                "n_selected": int(record["n_selected"]),
+                "scope_start": record["scope_start"],
+                "scope_end": record["scope_end"],
+                "correction_type": record["correction_type"],
+                "boundary_policy": parameters.get("boundary_policy"),
+                "auto_generated": bool(record["auto_generated"]),
+            }
+        )
+    summary = {
+        "input_file": str(config["input_file"]),
+        "output_file": str(config["output_file"]),
+        "correction_log": str(config["correction_log"]),
+        "variables": data_variables,
+        "decisions": decisions,
+    }
+    return ds_l2, log_df, summary
+
+
+def print_preflight_summary(summary):
+    print("L2 validation successful")
+    print(f"Input: {summary['input_file']}")
+    print(f"Variables: {', '.join(summary['variables']) or '(none)'}")
+    if summary["decisions"]:
+        print("Decisions:")
+        for decision in summary["decisions"]:
+            boundary = (
+                f", boundary={decision['boundary_policy']}"
+                if decision["boundary_policy"]
+                else ""
+            )
+            print(
+                f"  {decision['anomaly_number']}: {decision['variable']}, "
+                f"{decision['n_selected']} samples, {decision['scope_start']} to "
+                f"{decision['scope_end']}, correction={decision['correction_type']}"
+                f"{boundary}"
+            )
+    else:
+        print("Decisions: none (the L2 copy will contain no documented anomaly decisions)")
+    print(f"Planned NetCDF: {summary['output_file']}")
+    print(f"Planned audit log: {summary['correction_log']}")
+
+
 def write_audit_log(log_df, path):
     """Append records while rejecting incompatible schemas and duplicate IDs."""
     path = Path(path)
@@ -1487,9 +1795,11 @@ def write_audit_log(log_df, path):
 
 
 def write_output_bundle(ds_l2, log_df, output_file, correction_log):
-    """Prepare both artifacts before replacing either destination file."""
+    """Prepare both artifacts and roll back both destinations on replacement errors."""
     output_file = Path(output_file)
     correction_log = Path(correction_log)
+    if output_file.resolve() == correction_log.resolve():
+        raise ValueError("NetCDF output and correction log must use different paths")
     output_file.parent.mkdir(exist_ok=True)
     correction_log.parent.mkdir(exist_ok=True)
 
@@ -1515,40 +1825,157 @@ def write_output_bundle(ds_l2, log_df, output_file, correction_log):
     token = str(ds_l2.attrs.get("L2_run_id", uuid.uuid4())).replace("-", "")
     temporary_output = output_file.with_name(f".{output_file.name}.{token}.tmp.nc")
     temporary_log = correction_log.with_name(f".{correction_log.name}.{token}.tmp")
+    backup_output = output_file.with_name(f".{output_file.name}.{token}.bak")
+    backup_log = correction_log.with_name(f".{correction_log.name}.{token}.bak")
+    output_installed = False
+    log_installed = False
     try:
         ds_l2.to_netcdf(temporary_output)
         combined_log.to_csv(temporary_log, index=False)
+
+        if output_file.exists():
+            output_file.replace(backup_output)
+        if correction_log.exists():
+            correction_log.replace(backup_log)
         temporary_output.replace(output_file)
+        output_installed = True
         temporary_log.replace(correction_log)
+        log_installed = True
+    except Exception:
+        # Replacement cannot be a true cross-file transaction. Restore the
+        # complete previous pair when an ordinary filesystem error occurs.
+        if output_installed:
+            output_file.unlink(missing_ok=True)
+        if log_installed:
+            correction_log.unlink(missing_ok=True)
+        if backup_output.exists():
+            backup_output.replace(output_file)
+        if backup_log.exists():
+            backup_log.replace(correction_log)
+        raise
     finally:
         temporary_output.unlink(missing_ok=True)
         temporary_log.unlink(missing_ok=True)
+        if output_installed and log_installed:
+            backup_output.unlink(missing_ok=True)
+            backup_log.unlink(missing_ok=True)
 
 
-def main():
-    OUTDIR.mkdir(exist_ok=True)
-    LOGDIR.mkdir(exist_ok=True)
+def verify_output_bundle(output_file, correction_log, run_id, expected_records):
+    """Confirm that persisted artifacts contain the run that was just written."""
+    output_file = Path(output_file)
+    correction_log = Path(correction_log)
+    with xr.open_dataset(output_file) as persisted:
+        persisted_run_id = str(persisted.attrs.get("L2_run_id", ""))
+    if persisted_run_id != str(run_id):
+        raise RuntimeError(
+            f"NetCDF run ID mismatch: expected {run_id}, found {persisted_run_id or '(missing)'}"
+        )
+    audit = pd.read_csv(correction_log)
+    if list(audit.columns) != LOG_COLUMNS:
+        raise RuntimeError("Persisted audit log schema does not match the L2 schema")
+
+    expected_records = expected_records.copy()
+    if not expected_records.empty:
+        expected_ids = set(expected_records["record_id"].astype(str))
+        matching_run = audit[audit["run_id"].astype(str) == str(run_id)]
+        persisted_ids = set(matching_run["record_id"].astype(str))
+        missing = expected_ids - persisted_ids
+        if missing:
+            raise RuntimeError(
+                f"Audit log is missing records for NetCDF run {run_id}: {sorted(missing)}"
+            )
+    return {
+        "run_id": str(run_id),
+        "records_verified": int(len(expected_records)),
+    }
+
+
+def _legacy_config(input_override=None):
+    l1_file = Path(input_override or L1_FILE)
+    return {
+        "input_file": l1_file,
+        "output_file": output_path_for(l1_file),
+        "correction_log": LOGDIR / "L2_correction_log.csv",
+        "metadata": dict(L2_METADATA),
+        "anomalies": list(ANOMALIES),
+        "climatology": dict(CLIMATOLOGY_CONFIG),
+    }
+
+
+def _argument_parser():
+    parser = argparse.ArgumentParser(
+        description="Create and validate EMSO L2 scientific QC products."
+    )
+    parser.add_argument("--config", help="JSON or YAML L2 configuration file")
+    parser.add_argument("--input", help="L1 NetCDF input (used for starter generation or legacy mode)")
+    parser.add_argument(
+        "--generate-config",
+        metavar="PATH",
+        help="create a starter .json/.yaml configuration and exit",
+    )
+    parser.add_argument(
+        "--validate-only",
+        action="store_true",
+        help="validate and preview the complete run without writing files",
+    )
+    return parser
+
+
+def main(argv=None):
+    parser = _argument_parser()
+    args = parser.parse_args(argv)
+    if args.generate_config:
+        if not args.input:
+            parser.error("--generate-config requires --input")
+        if args.config or args.validate_only:
+            parser.error("--generate-config cannot be combined with --config or --validate-only")
+        generate_starter_config(args.input, args.generate_config)
+        print(f"Created starter L2 configuration: {Path(args.generate_config)}")
+        print("Complete data_operator, qc_date, and anomalies, then run with --validate-only.")
+        return 0
+    if args.config and args.input:
+        parser.error("--input cannot be combined with --config")
+
+    config = load_l2_config(args.config) if args.config else _legacy_config(args.input)
+    ds_l2, log_df, summary = preflight_l2_run(config)
+    print_preflight_summary(summary)
+    if args.validate_only:
+        print("Validation only: no files were written.")
+        return 0
+
+    config["output_file"].parent.mkdir(parents=True, exist_ok=True)
+    config["correction_log"].parent.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(
-        filename=LOGDIR / "L2_QC_log.txt",
+        filename=config["correction_log"].parent / "L2_QC_log.txt",
         filemode="a",
         level=logging.INFO,
         format="%(asctime)s - %(levelname)s - %(message)s",
     )
     logger = logging.getLogger(__name__)
 
-    output_file = output_path_for(L1_FILE)
-    correction_log = LOGDIR / "L2_correction_log.csv"
-    ds_l2, log_df = run_l2_qc(
-        L1_FILE,
-        anomalies=ANOMALIES,
-        metadata=L2_METADATA,
-        climatology_config=CLIMATOLOGY_CONFIG,
+    ds_l2.attrs["L2_anomaly_log"] = str(config["correction_log"])
+    write_output_bundle(
+        ds_l2, log_df, config["output_file"], config["correction_log"]
     )
-    ds_l2.attrs["L2_anomaly_log"] = str(correction_log)
-    write_output_bundle(ds_l2, log_df, output_file, correction_log)
-    logger.info("Saved L2 dataset %s with %d anomaly records", output_file, len(log_df))
-    print(f"Saved L2 NetCDF: {output_file}")
-    print(f"Saved L2 anomaly log: {correction_log}")
+    verification = verify_output_bundle(
+        config["output_file"],
+        config["correction_log"],
+        ds_l2.attrs["L2_run_id"],
+        log_df,
+    )
+    logger.info(
+        "Saved and verified L2 dataset %s with %d anomaly records",
+        config["output_file"],
+        len(log_df),
+    )
+    print(f"Saved L2 NetCDF: {config['output_file']}")
+    print(f"Saved L2 anomaly log: {config['correction_log']}")
+    print(
+        f"Verified run ID {verification['run_id']} in NetCDF and "
+        f"{verification['records_verified']} audit records."
+    )
+    return 0
 
 
 if __name__ == "__main__":

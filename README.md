@@ -78,6 +78,44 @@ The L1 run log is saved as `Logs/L1_QC_log.txt`.
 
 ## L2 Validation Workflow
 
+### Recommended configuration workflow
+
+Users do not need to edit Python code. Generate a starter configuration directly
+from an L1 NetCDF file:
+
+```powershell
+python main_L2.py --input Data_L1/E2M3A_CTD_2006_2023_TS_L1_QC.nc --generate-config l2_config.json
+```
+
+The generated file contains the detected site, instrument, variable names, and
+units. Complete `data_operator`, `qc_date`, and the `anomalies` list. Existing
+configuration files are never overwritten by the generator.
+
+Validate the complete calculation and preview selected sample counts, time
+ranges, correction types, and correction-boundary policies without writing any
+products:
+
+```powershell
+python main_L2.py --config l2_config.json --validate-only
+```
+
+When validation succeeds, create the products with:
+
+```powershell
+python main_L2.py --config l2_config.json
+```
+
+Configuration paths are resolved relative to the configuration file, making a
+project folder portable. JSON works with Python's standard library. YAML files
+using `.yaml` or `.yml` are also supported when the dependencies in
+`required_libraries_L2.txt` are installed.
+
+After writing, the command reopens both products and verifies the NetCDF run ID
+and every audit record produced by the run. A run with no decisions has no audit
+rows, so in that case the command verifies the NetCDF run ID and CSV schema.
+
+### Original edit-and-run workflow
+
 1. Run the L1 workflow first, or place an existing L1 NetCDF file in `Data_L1/`.
 2. Open `main_L2.py`.
 3. Set `L1_FILE` to the L1 NetCDF file to validate, for example:
@@ -133,8 +171,12 @@ ANOMALIES = [
 
 A scope can be an inclusive `start_time`/`end_time`, an inclusive
 `start_index`/`end_index`, or an explicit `indices` list. Do not combine scope
-styles in one anomaly. For multidimensional variables, add selectors for
-non-time coordinates or dimensions, for example:
+styles in one anomaly. You may omit one end of a time or index range to select
+through the start or end of the series. Timezone-aware timestamps are converted
+to UTC before comparison; timezone-free NetCDF timestamps are interpreted as
+UTC. Indices must be actual integers: fractional values, strings, and booleans
+are rejected rather than coerced. For multidimensional variables, add selectors
+for non-time coordinates or dimensions, for example:
 
 ```python
 "dimension_selectors": {
@@ -167,6 +209,12 @@ Supported corrections are:
   `time_shift_mode="resample_values_to_original_time"`, explicitly confirming
   that values are resampled and the shared dataset time coordinate is retained.
 
+Oxygen adaptation and time-shift candidates are calculated with
+`full_series_context`: neighboring finite samples in the same series, including
+samples just outside the anomaly scope, can determine a boundary value. Only
+samples inside the scope are replaced. This boundary policy is included in each
+correction's audit parameters so the decision remains visible and reproducible.
+
 The `qc_action` is one of `no_update`, `good`, `suspect`, `bad`, or `missing`.
 Deliberate operator decisions assign flags 1, 3, 4, or 9 exactly, so a
 scientifically justified L2 decision can improve an L1 flag. NaN observations
@@ -179,7 +227,8 @@ Input QC codes must be integers declared by the source QC variable. Its
 `flag_values`, `flag_meanings`, and `conventions` attributes are validated and
 carried forward. If those attributes are absent, the OceanSITES reference-table
 codes 0, 1, 2, 3, 4, 7, 8, and 9 are used. Undeclared values are rejected rather
-than copied into the L2 product.
+than copied into the L2 product. Duplicate flag values or meanings are rejected
+because they make the source convention ambiguous.
 
 ### Optional external climatology
 
@@ -228,7 +277,10 @@ The run log is appended to `Logs/L2_QC_log.txt`. Anomaly records are appended to
 record fields mirror `L2 Scientific quality control template.docx`. Every row
 has a run ID, stable record ID, and decision hash. A repeated dataset/QC-date/
 anomaly/variable record is rejected instead of duplicated. Both output files are
-fully prepared as temporary files before either destination is replaced.
+fully prepared as temporary files before either destination is replaced. If a
+normal filesystem error occurs during replacement, the previous NetCDF and CSV
+pair is restored. No two separate files can be strictly atomic across a process
+crash or power loss; matching `L2_run_id` values provide the consistency check.
 
 If `Logs/L2_correction_log.csv` was created by the older schema, archive or
 rename it once before running this version; incompatible historical columns are

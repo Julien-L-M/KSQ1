@@ -1,6 +1,10 @@
+import contextlib
+import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -114,6 +118,37 @@ class L2WorkflowTests(unittest.TestCase):
         )
         np.testing.assert_allclose(drift, [0.0, 1.0, 10.0])
 
+    def test_index_scopes_reject_values_that_would_be_coerced(self):
+        data = self.dataset["TEMP_SENSOR"]
+        invalid_scopes = [
+            {"indices": [1.5]},
+            {"indices": ["1"]},
+            {"indices": [True]},
+            {"start_index": 1.5, "end_index": 2},
+            {"start_index": 1, "end_index": "2"},
+        ]
+        for scope_fields in invalid_scopes:
+            with self.subTest(scope=scope_fields), self.assertRaisesRegex(
+                ValueError, "must be an integer"
+            ):
+                main_L2.build_scope(
+                    data, {"anomaly_number": "A-INDEX", **scope_fields}
+                )
+
+    def test_timezone_aware_and_partial_time_scopes_are_normalized_to_utc(self):
+        data = self.dataset["TEMP_SENSOR"]
+        scope, _, _, definition, start, end = main_L2.build_scope(
+            data,
+            {
+                "anomaly_number": "A-TIME",
+                "start_time": "2026-01-01T02:00:00+01:00",
+            },
+        )
+        np.testing.assert_array_equal(scope, [False, True, True, True, True, True])
+        self.assertEqual(start, pd.Timestamp("2026-01-01T01:00:00"))
+        self.assertEqual(end, self.times[-1])
+        self.assertEqual(definition["start_time"], "2026-01-01T01:00:00")
+
     def test_undeclared_input_qc_value_is_rejected(self):
         invalid = self.dataset.copy(deep=True)
         invalid["TEMP_SENSOR_QC_L1"].values[0] = 127
@@ -146,6 +181,34 @@ class L2WorkflowTests(unittest.TestCase):
         self.assertEqual(
             result["TEMP_SENSOR_QC_L2"].attrs["conventions"],
             "EMSO OceanSITES v1.4",
+        )
+
+    def test_duplicate_source_qc_values_and_meanings_are_rejected(self):
+        for flag_values, flag_meanings, message in [
+            ([0, 1, 1], "unknown good_data suspect_data", "duplicate QC flag values"),
+            ([0, 1, 2], "unknown good_data good_data", "duplicate QC flag meanings"),
+        ]:
+            source = xr.DataArray([0, 1, 2], dims="time", name="SOURCE_QC")
+            source.attrs.update(
+                {"flag_values": flag_values, "flag_meanings": flag_meanings}
+            )
+            with self.subTest(message=message), self.assertRaisesRegex(
+                ValueError, message
+            ):
+                main_L2.qc_output_attributes(source)
+
+    def test_missing_source_qc_variable_generates_no_qc_and_missing_flags(self):
+        without_qc = self.dataset.drop_vars("TEMP_SENSOR_QC_L1")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "without_qc.nc"
+            without_qc.to_netcdf(path)
+            result, _ = main_L2.run_l2_qc(path, metadata=self.metadata)
+        np.testing.assert_array_equal(
+            result["TEMP_SENSOR_QC_L2"].values, [0, 0, 0, 9, 0, 0]
+        )
+        self.assertEqual(
+            result["TEMP_SENSOR_QC_L2"].attrs["source_qc_variable"],
+            "generated_no_qc_flags",
         )
 
     def test_incomplete_anomaly_is_rejected_before_processing(self):
@@ -219,6 +282,82 @@ class L2WorkflowTests(unittest.TestCase):
         self.assertGreater(result["DOX_SENSOR_L2"].values[2], 203.0)
         self.assertEqual(result["DOX_SENSOR_L2"].values[5], 215.0)
         self.assertIn("adaptation_time_seconds", audit.loc[0, "correction_parameters"])
+        self.assertIn("full_series_context", audit.loc[0, "correction_parameters"])
+
+    def test_correction_boundary_uses_full_series_context_but_only_replaces_scope(self):
+        values = np.array([0.0, 10.0, 20.0, 30.0, 40.0])
+        times = pd.date_range("2026-01-01", periods=5, freq="h")
+        scope = np.array([False, False, True, False, False])
+
+        oxygen, oxygen_parameters = main_L2.apply_anomaly_correction(
+            values,
+            {
+                "correction_type": "oxygen_adaptation_time",
+                "adaptation_time_seconds": 3600,
+                "smoothing_window": 1,
+                "max_gap_seconds": 7200,
+            },
+            scope,
+            0,
+            times,
+        )
+        shifted, shift_parameters = main_L2.apply_anomaly_correction(
+            values,
+            {
+                "correction_type": "time_shift",
+                "time_shift_seconds": 3600,
+                "time_shift_mode": "resample_values_to_original_time",
+            },
+            scope,
+            0,
+            times,
+        )
+
+        np.testing.assert_allclose(oxygen, [0, 10, 30, 30, 40])
+        np.testing.assert_allclose(shifted, [0, 10, 10, 30, 40])
+        self.assertEqual(oxygen_parameters["boundary_policy"], "full_series_context")
+        self.assertEqual(shift_parameters["boundary_policy"], "full_series_context")
+
+    def test_multidimensional_time_shift_is_independent_per_series_and_scoped(self):
+        values = np.array([[0.0, 100.0], [10.0, 110.0], [20.0, 120.0]])
+        times = pd.date_range("2026-01-01", periods=3, freq="h")
+        scope = np.array([[False, False], [True, False], [True, False]])
+        corrected, _ = main_L2.apply_anomaly_correction(
+            values,
+            {
+                "correction_type": "time_shift",
+                "time_shift_seconds": 3600,
+                "time_shift_mode": "resample_values_to_original_time",
+            },
+            scope,
+            0,
+            times,
+        )
+        np.testing.assert_allclose(
+            corrected, [[0, 100], [0, 110], [10, 120]]
+        )
+
+    def test_multidimensional_qc_is_aligned_by_dimension_name(self):
+        data = xr.DataArray(
+            np.zeros((2, 3)), dims=("time", "depth"), name="TEMP_GRID"
+        )
+        qc = xr.DataArray(
+            [[1, 2], [3, 4], [7, 8]],
+            dims=("depth", "time"),
+            name="TEMP_GRID_QC_L1",
+        )
+        aligned = main_L2._aligned_qc_values(qc, data)
+        np.testing.assert_array_equal(aligned, [[1, 3, 7], [2, 4, 8]])
+
+    def test_qc_with_different_dimensions_is_rejected_even_when_shape_matches(self):
+        data = xr.DataArray(
+            np.zeros((2, 2)), dims=("time", "depth"), name="TEMP_GRID"
+        )
+        qc = xr.DataArray(
+            np.ones((2, 2)), dims=("time", "sensor"), name="TEMP_GRID_QC_L1"
+        )
+        with self.assertRaisesRegex(ValueError, "dimensions.*do not match"):
+            main_L2._aligned_qc_values(qc, data)
 
     def test_oxygen_adaptation_requires_explicit_method_approval(self):
         anomaly = {
@@ -439,6 +578,32 @@ class L2WorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "do not match"):
             main_L2.climatology_bounds(data, "TEMP", climatology, metadata)
 
+    def test_climatology_rejects_conflicting_overlaps(self):
+        data = self.dataset["TEMP_SENSOR"]
+        rows = []
+        for upper in (20.0, 21.0):
+            rows.append(
+                {
+                    "parameter": "TEMP",
+                    "variable": "TEMP_SENSOR",
+                    "emso_site": "TEST-SITE",
+                    "instrument": "TEST-INSTRUMENT",
+                    "month": 1,
+                    "depth_min": np.nan,
+                    "depth_max": np.nan,
+                    "depth_units": np.nan,
+                    "units": "degree_Celsius",
+                    "climatology_min": 0.0,
+                    "climatology_max": upper,
+                    "source": "Test",
+                    "scientific_justification": "Test overlap handling",
+                }
+            )
+        with self.assertRaisesRegex(ValueError, "Conflicting climatology upper bounds"):
+            main_L2.climatology_bounds(
+                data, "TEMP", pd.DataFrame(rows), self.metadata
+            )
+
     def test_output_bundle_rejects_duplicate_audit_record(self):
         anomaly = {
             "anomaly_number": "A-DUPLICATE",
@@ -466,6 +631,141 @@ class L2WorkflowTests(unittest.TestCase):
             self.assertEqual(persisted_audit.loc[0, "run_id"], audit.loc[0, "run_id"])
             with self.assertRaisesRegex(ValueError, "already exist"):
                 main_L2.write_output_bundle(result, audit, output, log)
+
+    def test_output_bundle_restores_previous_pair_when_second_replace_fails(self):
+        result, audit = self._run([])
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "output.nc"
+            log = Path(tmp) / "audit.csv"
+            output.write_bytes(b"previous-netcdf")
+            pd.DataFrame(columns=main_L2.LOG_COLUMNS).to_csv(log, index=False)
+            previous_output = output.read_bytes()
+            previous_log = log.read_bytes()
+            original_replace = Path.replace
+
+            def fail_log_install(path, target):
+                if path.name.endswith(".tmp") and Path(target) == log:
+                    raise OSError("simulated audit-log replacement failure")
+                return original_replace(path, target)
+
+            with mock.patch.object(Path, "replace", autospec=True, side_effect=fail_log_install):
+                with self.assertRaisesRegex(OSError, "simulated"):
+                    main_L2.write_output_bundle(result, audit, output, log)
+
+            self.assertEqual(output.read_bytes(), previous_output)
+            self.assertEqual(log.read_bytes(), previous_log)
+
+    def test_starter_config_is_populated_from_netcdf_without_overwriting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            input_file = root / "Data_L1" / "station_L1_QC.nc"
+            input_file.parent.mkdir()
+            self.dataset.to_netcdf(input_file)
+            config_file = root / "l2_config.json"
+
+            document = main_L2.generate_starter_config(input_file, config_file)
+
+            self.assertEqual(document["metadata"]["emso_site"], "TEST-SITE")
+            self.assertEqual(
+                document["metadata"]["variable_units"]["TEMP_SENSOR"],
+                "degree_Celsius",
+            )
+            self.assertEqual(document["metadata"]["data_operator"], "")
+            self.assertEqual(document["metadata"]["qc_date"], "")
+            self.assertTrue(config_file.is_file())
+            with self.assertRaisesRegex(FileExistsError, "Refusing to overwrite"):
+                main_L2.generate_starter_config(input_file, config_file)
+
+    def test_json_config_resolves_paths_relative_to_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config_file = root / "l2_config.json"
+            config_file.write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "input_file": "Data_L1/input.nc",
+                        "output_file": "products/output.nc",
+                        "correction_log": "logs/audit.csv",
+                        "metadata": self.metadata,
+                        "anomalies": [],
+                        "climatology": {"enabled": False},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            config = main_L2.load_l2_config(config_file)
+            self.assertEqual(config["input_file"], root / "Data_L1" / "input.nc")
+            self.assertEqual(config["output_file"], root / "products" / "output.nc")
+            self.assertEqual(config["correction_log"], root / "logs" / "audit.csv")
+
+    def test_preflight_rejects_colliding_input_and_output_paths(self):
+        config = {
+            "input_file": Path("same.nc"),
+            "output_file": Path("same.nc"),
+            "correction_log": Path("audit.csv"),
+            "metadata": self.metadata,
+            "anomalies": [],
+            "climatology": {"enabled": False},
+        }
+        with self.assertRaisesRegex(ValueError, "must be different paths"):
+            main_L2.preflight_l2_run(config)
+
+    def test_validate_only_cli_prints_preview_and_writes_no_products(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            input_file = root / "input_L1_QC.nc"
+            output_file = root / "output.nc"
+            audit_file = root / "audit.csv"
+            config_file = root / "l2_config.json"
+            self.dataset.to_netcdf(input_file)
+            config_file.write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "input_file": input_file.name,
+                        "output_file": output_file.name,
+                        "correction_log": audit_file.name,
+                        "metadata": self.metadata,
+                        "anomalies": [],
+                        "climatology": {"enabled": False},
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                status = main_L2.main(["--config", str(config_file), "--validate-only"])
+
+            self.assertEqual(status, 0)
+            self.assertIn("L2 validation successful", stdout.getvalue())
+            self.assertIn("no files were written", stdout.getvalue())
+            self.assertFalse(output_file.exists())
+            self.assertFalse(audit_file.exists())
+
+    def test_persisted_run_id_and_audit_records_are_verified(self):
+        anomaly = {
+            "anomaly_number": "A-VERIFY",
+            "variable": "TEMP_SENSOR",
+            "indices": [0],
+            "evidence": ["visual_inspection"],
+            "description": "Documented verification sample",
+            "correction_type": "none",
+            "no_correction_reason": "natural_variability",
+            "qc_action": "no_update",
+            "scientific_justification": "Used to verify bundle linkage",
+        }
+        result, audit = self._run([anomaly])
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "output.nc"
+            log = Path(tmp) / "audit.csv"
+            main_L2.write_output_bundle(result, audit, output, log)
+            verification = main_L2.verify_output_bundle(
+                output, log, result.attrs["L2_run_id"], audit
+            )
+        self.assertEqual(verification["run_id"], result.attrs["L2_run_id"])
+        self.assertEqual(verification["records_verified"], 1)
 
 
 if __name__ == "__main__":
