@@ -1,6 +1,6 @@
 # EMSO quality control: L1 and L2
 
-This repository contains two direct, sequential workflows for EMSO moored time-series data. It is intended to be editable by scientists; it is not a general QC framework.
+This repository contains two direct, sequential workflows for EMSO time-series data. It is intended to be editable by scientists; it is not a general QC framework.
 
 ## A. What L1 and L2 mean
 
