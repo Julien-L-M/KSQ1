@@ -1,6 +1,6 @@
 # EMSO quality control: L1 and L2
 
-This repository contains two direct, sequential workflows for EMSO time-series data. It is intended to be editable by scientists; it is not a general QC framework.
+This repository contains two direct, sequential workflows for EMSO time-series data.
 
 ## A. What L1 and L2 mean
 
@@ -25,7 +25,7 @@ For each supported variable, [main_L2.py](main_L2.py) performs these steps in or
 8. Create overview figures.
 9. Save the L2 NetCDF and one concise per-dataset QC summary CSV.
 
-A disabled check and a check without usable evidence are recorded as `not_evaluated`, never as passed.
+A disabled check and a check without usable evidence are recorded as `not_evaluated`.
 
 ## C. Files and folders
 
@@ -33,6 +33,7 @@ A disabled check and a check without usable evidence are recorded as `not_evalua
 - `QC_L1_functions.py`: L1 tests, figure and NetCDF helpers.
 - `main_L2.py`: sequential L2 workflow and all user-facing L2 settings.
 - `L2_plots.py`: L2 overview plotting only.
+- `L2 Scientific quality control template.docx`: scientific review template retained from master; it can guide expert decisions but is not read by the Python workflow.
 - `Data/`: local raw data while working; NetCDF contents are ignored by Git.
 - `Data_L1/`: L1 NetCDF inputs to L2; NetCDF contents are ignored by Git.
 - `Data_L2/`: generated L2 NetCDF files; ignored by Git.
@@ -47,6 +48,68 @@ py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 ```
+
+## Running the L1 workflow
+
+L1 can download a dataset from EMSO ERDDAP or process a NetCDF file already present in `Data/`.
+
+### 1. Choose the dataset and thresholds
+
+Open `main_L1.py` and review the settings near the top:
+
+- `DEFAULT_DATASET_ID` is the ERDDAP dataset to download;
+- `DEFAULT_ERDDAP_URL` is the ERDDAP tabledap address;
+- `GROSS_RANGE_LIMITS` contains the accepted minimum and maximum for each parameter;
+- `OUTLIER_CONFIG` contains the rolling-window settings for the outlier test.
+
+The limits in the script must be checked for the site, instrument and units before processing a new dataset.
+
+You can change `DEFAULT_DATASET_ID` in the script or supply the dataset ID on the command line:
+
+```powershell
+python main_L1.py --dataset-id YOUR_ERDDAP_DATASET_ID
+```
+
+The script first tries to download:
+
+```text
+https://erddap.emso.eu/erddap/tabledap/YOUR_ERDDAP_DATASET_ID.nc
+```
+
+If the download fails, L1 processes local `.nc` files found in `Data/`. It stops with a clear error if neither a download nor a local file is available. Use `--no-figures` when interactive L1 figures are not wanted.
+
+### 2. L1 variables and checks
+
+L1 identifies the following seawater variables from their NetCDF names and metadata:
+
+- temperature (`TEMP`);
+- conductivity (`CNDC`);
+- practical salinity (`PSAL`);
+- dissolved oxygen (`DOX` or `DOXY`).
+
+It excludes unrelated variables such as temperature-of-analysis fields. Before running the checks, L1 removes rows with no supported seawater observations and consolidates exact duplicate timestamps. It stops if duplicate timestamps contain conflicting values rather than choosing one silently.
+
+L1 prints basic statistics and then runs these QC steps for each supported variable:
+
+1. gross range test;
+2. spike test;
+3. rate-of-change test;
+4. flat-line test;
+5. rolling outlier test;
+6. overview figure;
+7. L1 NetCDF output.
+
+If the source variable has no matching QC variable, the current L1 workflow starts it with QC flag 1 before applying the tests.
+
+### 3. L1 outputs
+
+The L1 NetCDF is saved as:
+
+```text
+Data_L1/YOUR_ERDDAP_DATASET_ID_L1_QC.nc
+```
+
+It contains the supported seawater variables and their source QC flags, the final `*_QC_L1` flags, and the flag state after each individual L1 test. Source dataset and variable metadata are retained where possible. The single-run text log is written to `Logs/L1_QC_log.txt`.
 
 ## D. Minimal steps to run L2
 
