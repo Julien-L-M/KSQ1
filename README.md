@@ -2,7 +2,7 @@
 
 This repository contains two direct, sequential workflows for EMSO time-series data.
 
-## A. What L1 and L2 mean
+## What L1 and L2 mean
 
 - **L1** applies basic automatic checks to downloaded or local NetCDF data: gross range, spike, rate of change, flat line and rolling outlier checks. It writes the final L1 flags as `*_QC_L1` and keeps each test result.
 - **L2** starts from the L1 values and flags. It can apply an approved calibration correction, compare the corrected values with climatology and independent reference measurements, diagnose drift, and finally apply explicit expert decisions.
@@ -11,23 +11,7 @@ L2 never overwrites an L1 variable. Automatic L2 tests can make a flag worse but
 
 The L2 workflow currently supports one-dimensional `time` series for temperature (`TEMP`), practical salinity (`PSAL`) and dissolved oxygen (`DOX` or `DOXY`). It deliberately stops on multidimensional/profile variables because matching one reference value across depth would require a scientific rule that is not defined here.
 
-## B. What the L2 script does
-
-For each supported variable, [main_L2.py](main_L2.py) performs these steps in order:
-
-1. Load the L1 NetCDF and copy it in memory.
-2. Initialise the L2 values from L1 and `QC_L2` from `QC_L1`.
-3. Apply an approved calibration correction, if supplied.
-4. Run the enabled climatology, reference-comparison and drift checks.
-5. Combine automatic failures into `QC_L2` using the configured action.
-6. Apply optional explicit expert/manual decisions.
-7. Create the L2 values, QC flags, correction values and diagnostic variables.
-8. Create overview figures.
-9. Save the L2 NetCDF and one concise per-dataset QC summary CSV.
-
-A disabled check and a check without usable evidence are recorded as `not_evaluated`.
-
-## C. Files and folders
+## Files and folders
 
 - `main_L1.py`: sequential L1 workflow and its main settings.
 - `QC_L1_functions.py`: L1 tests, figure and NetCDF helpers.
@@ -111,7 +95,24 @@ Data_L1/YOUR_ERDDAP_DATASET_ID_L1_QC.nc
 
 It contains the supported seawater variables and their source QC flags, the final `*_QC_L1` flags, and the flag state after each individual L1 test. Source dataset and variable metadata are retained where possible. The single-run text log is written to `Logs/L1_QC_log.txt`.
 
-## D. Minimal steps to run L2
+## What the L2 script does
+
+For each supported variable, [main_L2.py](main_L2.py) performs these steps in order:
+
+1. Load the L1 NetCDF and copy it in memory.
+2. Initialise the L2 values from L1 and `QC_L2` from `QC_L1`.
+3. Apply an approved calibration correction, if supplied.
+4. Run the enabled climatology, reference-comparison and drift checks.
+5. Combine automatic failures into `QC_L2` using the configured action.
+6. Apply optional explicit expert/manual decisions.
+7. Create the L2 values, QC flags, correction values and diagnostic variables.
+8. Create overview figures.
+9. Save the L2 NetCDF and one concise per-dataset QC summary CSV.
+
+A disabled check and a check without usable evidence are recorded as `not_evaluated`.
+
+
+### 1. Minimal steps to run L2
 
 1. Put the L1 NetCDF in `Data_L1/`.
 2. Open `main_L2.py` and set `L1_FILE`, or pass the file with `--input`.
@@ -133,9 +134,9 @@ python main_L2.py --input Data_L1/your_dataset_L1_QC.nc
 
 Use `--no-figures` only when figures are intentionally unnecessary. Use `--show-figures` to display figures while also saving them.
 
-## E. L2 checks and decisions
+### 2. L2 checks and decisions
 
-### Calibration correction
+#### Calibration correction
 
 This changes the numerical L2 values only when a correction has been explicitly supplied. It is not a diagnostic test and does not by itself improve a QC flag.
 
@@ -146,25 +147,25 @@ Copy `Data/calibration_template.csv`. Each row targets an exact NetCDF variable 
 
 The correction values must use the same units as the NetCDF variable. `source` and `comment` should identify the calibration evidence.
 
-### Climatology
+#### Climatology
 
 This compares each finite L2 value with an external lower and/or upper bound for its calendar month. A blank month applies all year. The CSV units must exactly match the NetCDF units when the `units` cell is filled.
 
 This is a bounds check, not proof that an unusual value is wrong. Set `qc_on_fail` to `no_update` when the result should remain diagnostic evidence only.
 
-### Reference comparison
+#### Reference comparison
 
 This matches each independent reference row to the nearest L2 sample within `time_tolerance`, then compares their absolute difference with `max_abs_difference`. One reference measurement does not cause every nearby instrument sample to be evaluated.
 
 The reference CSV needs `time`, `variable` and `value`; `units`, `source` and `comment` are optional. Values must already be in the same units and represent a scientifically comparable measurement.
 
-### Drift
+#### Drift
 
 This uses repeated independent reference measurements. It fits the trend of `instrument minus reference` residuals in elapsed days. If the absolute residual slope exceeds `max_abs_slope_per_day`, finite samples between the first and last matched references fail the drift diagnostic.
 
 Drift detection never invents a correction. If a correction is scientifically approved later, record it explicitly in the calibration or manual-decision CSV.
 
-### Expert/manual decision
+#### Expert/manual decision
 
 Copy `Data/manual_decisions_template.csv`. Supported actions are:
 
@@ -174,7 +175,7 @@ Copy `Data/manual_decisions_template.csv`. Supported actions are:
 
 Every manual row should contain a clear `comment`. Numerical decisions should also identify their source and units. Corrections and diagnostic failures remain separately visible in the output.
 
-## F. Outputs
+### 4. Outputs
 
 For an input variable such as `TEMP`, L2 creates:
 
@@ -187,7 +188,7 @@ For an input variable such as `TEMP`, L2 creates:
 
 The NetCDF also records processing time, operator, source L1 file, input correction/decision files and processing history. The human-readable summary CSV has one row per variable and check/action with evaluated, failed and corrected counts. Figures show L1 versus L2, corrected samples, each automatic failure, final L2 flags, and every change from L1 to L2 QC.
 
-## G. Small configuration example
+### 5. Small configuration example
 
 This example enables a diagnostic-only January climatology check and a reference comparison for temperature. The thresholds are examples, not repository recommendations.
 
