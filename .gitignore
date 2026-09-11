@@ -1,18 +1,30 @@
-# Default ignored files
+# Python environments and caches
+.venv/
+__pycache__/
+*.py[cod]
+
+# Editors and local settings
+.idea/
+.vscode/
 /shelf/
 /workspace.xml
-# Editor-based HTTP Client requests
 /httpRequests/
+l2_config.*
 
-# Virtual environment
-.venv/
-
-# PyCharm
-.idea/
-
-# Python cache
-__pycache__/
-*.pyc
-
+# Scientific data and generated products
 *.nc
-Test_data_South_Adriatic_E2M3A/
+*.xlsx
+*.mat
+*.png
+*.pdf
+*.log
+/Data/*
+!/Data/README.txt
+!/Data/*_template.csv
+/Data_L1/*
+!/Data_L1/README.txt
+/Data_L2/*
+!/Data_L2/README.txt
+/Figures_L2/
+/Logs/
+/Test_data_South_Adriatic_E2M3A/

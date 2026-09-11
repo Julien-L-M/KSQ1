@@ -3,6 +3,7 @@
 ###edited by Beatrice Giambenedetti on June 2026, beatrice.giambenedetti@ingv.it
 
 #Libraries import
+import argparse
 import numpy as np
 import pandas as pd
 import netCDF4 as nc
@@ -23,7 +24,7 @@ logger = logging.getLogger()
 
 
 #Functions import
-from QC_L1_functions import ERDDAP_download,search_nc, variables_extraction,Basic_stats,Gross_Range_test,Spike_test,Rate_of_Change_test,Flat_Line_test,Outlier_test,Final_Figure,QC_L1_netcdf
+from QC_L1_functions import ERDDAP_download,search_nc, variables_extraction,consolidate_time_axis,Basic_stats,Gross_Range_test,Spike_test,Rate_of_Change_test,Flat_Line_test,Outlier_test,Final_Figure,QC_L1_netcdf
 
 #Settings
 GROSS_RANGE_LIMITS = {
@@ -40,13 +41,33 @@ OUTLIER_CONFIG = {
     "DOX": {"window": "30D", "n_std": 3, "min_periods": 20},
 }
 
+DEFAULT_ERDDAP_URL = "https://erddap.emso.eu/erddap/tabledap/"
+
+DEFAULT_DATASET_ID = "E2M3A_2022"
+
 ###Opening of the NetCDF file###
 if __name__ == '__main__':
 
-    ERDDAP_url="https://erddap.emso.eu/erddap/tabledap/"
-    file_name="E2M3A_CTD_2006_2023_TS"
+    parser = argparse.ArgumentParser(description="Download EMSO data and run L1 QC.")
+    parser.add_argument(
+        "--dataset-id", default=DEFAULT_DATASET_ID,
+        help="EMSO ERDDAP tabledap dataset ID",
+    )
+    parser.add_argument(
+        "--erddap-url", default=DEFAULT_ERDDAP_URL,
+        help="base EMSO ERDDAP tabledap URL",
+    )
+    parser.add_argument(
+        "--no-figures", action="store_true",
+        help="skip interactive diagnostic figures",
+    )
+    args = parser.parse_args()
+
+    ERDDAP_url=args.erddap_url
+    file_name=args.dataset_id
     logger.info("Dataset: %s", file_name)
     path = "Data"
+    Downloaded_file = None
 
     try:
         Downloaded_file=ERDDAP_download(ERDDAP_url,file_name, logger)
@@ -56,7 +77,9 @@ if __name__ == '__main__':
         print("Download error: {}".format(exc))
         logger.warning("Download failed. Continuing with local NetCDF files in Data if available: %s", exc)
 
-    files_nc=search_nc(path)
+    # A successful run processes only the requested download. Local files are
+    # a fallback for offline use, not additional inputs to the same product.
+    files_nc = [str(Downloaded_file)] if Downloaded_file else search_nc(path)
     if not files_nc:
         raise FileNotFoundError(
             "No NetCDF files found in Data. Retry when ERDDAP is accessible or add a local .nc file to Data."
@@ -66,6 +89,9 @@ if __name__ == '__main__':
         ERRDAP_file=nc.Dataset(file)
         Time=pd.to_datetime(ERRDAP_file['time'][:],unit='s')
         Dict_DOx, Dict_Temp, Dict_Cnd, Dict_Sal=variables_extraction(ERRDAP_file, logger)
+        Time = consolidate_time_axis(
+            Time, [Dict_DOx, Dict_Temp, Dict_Cnd, Dict_Sal]
+        )
 
         ###Basic statistics###
         for Var in Dict_DOx:
@@ -193,11 +219,16 @@ if __name__ == '__main__':
                 print('Variable: {}'.format(Var))
                 print(Dict)
                 Final_Figure(file_name,Time,Dict[Var],Dict[Var + "_Check_GR"],Dict[Var + "_Check_SP"],Dict[Var + "_Check_ROC"],Dict[Var + "_Check_FL"],Dict[Var + "_Check_OU"],Type, logger)
-        apply_Figure(Dict_Temp, "TEMP")
-        apply_Figure(Dict_Cnd, "CNDC")
-        apply_Figure(Dict_DOx, "DOX")
-        apply_Figure(Dict_Sal, "PSAL")
+        if not args.no_figures:
+            apply_Figure(Dict_Temp, "TEMP")
+            apply_Figure(Dict_Cnd, "CNDC")
+            apply_Figure(Dict_DOx, "DOX")
+            apply_Figure(Dict_Sal, "PSAL")
 
         output_name = "{}_L1_QC".format(file_name)
         logger.info("Saved output: %s", output_name)
-        QC_L1_netcdf(Time, Dict_Temp, Dict_Cnd, Dict_DOx, Dict_Sal, output_name, logger)
+        QC_L1_netcdf(
+            Time, Dict_Temp, Dict_Cnd, Dict_DOx, Dict_Sal, output_name, logger,
+            source_attrs=ERRDAP_file.__dict__,
+        )
+        ERRDAP_file.close()

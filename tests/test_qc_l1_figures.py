@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import matplotlib
@@ -7,10 +8,51 @@ import pandas as pd
 
 matplotlib.use("Agg")
 
-from QC_L1_functions import Final_Figure
+from QC_L1_functions import Final_Figure, _detect_water_parameter, consolidate_time_axis
 
 
 class FinalFigureTests(unittest.TestCase):
+    def test_time_consolidation_removes_irrelevant_rows_and_exact_duplicates(self):
+        times = pd.to_datetime(
+            ["2026-01-01", "2026-01-01", "2026-01-02", "2026-01-03"]
+        )
+        data = pd.Series([10.0, 10.0, np.nan, 11.0], name="TEMP")
+        qc = pd.Series([1.0, 1.0, np.nan, 2.0], name="TEMP_QC")
+        dictionary = {"TEMP": data, "TEMP_QC": qc}
+
+        result_times = consolidate_time_axis(times, [dictionary])
+
+        np.testing.assert_array_equal(
+            result_times, pd.to_datetime(["2026-01-01", "2026-01-03"])
+        )
+        np.testing.assert_allclose(dictionary["TEMP"], [10.0, 11.0])
+        np.testing.assert_allclose(dictionary["TEMP_QC"], [1.0, 2.0])
+
+    def test_time_consolidation_rejects_conflicting_values(self):
+        times = pd.to_datetime(["2026-01-01", "2026-01-01"])
+        dictionary = {
+            "TEMP": pd.Series([10.0, 11.0]),
+            "TEMP_QC": pd.Series([1.0, 1.0]),
+        }
+        with self.assertRaisesRegex(ValueError, "Conflicting TEMP values"):
+            consolidate_time_axis(times, [dictionary])
+
+    def test_water_parameter_detection_excludes_analysis_temperature(self):
+        cases = [
+            ("TMES_1", "temperature_of_analysis_of_sea_water", "SDN:P01::TEMPMEAS", None),
+            ("TEMP", "sea_water_temperature", "SDN:P01::TEMPPR01", "TEMP"),
+            ("PSAL", "sea_water_salinity", "SDN:P01::PSLTZZ01", "PSAL"),
+            ("CNDC", "sea_water_electrical_conductivity", "SDN:P01::CNDCZZ01", "CNDC"),
+            ("DOXY", "volume_fraction_of_oxygen_in_sea_water", "SDN:P01::DOXYZZXX", "DOX"),
+            ("DOXY_QC", "", "", None),
+        ]
+        for name, standard_name, urn, expected in cases:
+            with self.subTest(name=name):
+                variable = SimpleNamespace(
+                    standard_name=standard_name, sdn_parameter_urn=urn
+                )
+                self.assertEqual(_detect_water_parameter(name, variable), expected)
+
     def test_each_panel_has_the_correct_annotation_and_salinity_label(self):
         times = pd.date_range("2026-01-01", periods=4, freq="h")
         values = pd.Series([35.0, 35.1, 35.2, 35.3])

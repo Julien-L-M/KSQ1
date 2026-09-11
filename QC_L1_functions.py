@@ -16,7 +16,9 @@ def _series_from_nc_variable(var, name):
     data = var[:]
     if hasattr(data, "filled"):
         data = data.astype(float).filled(np.nan)
-    return pd.Series(data, name=name)
+    series = pd.Series(data, name=name)
+    series.attrs = dict(var.__dict__)
+    return series
 
 def ERDDAP_download(ERDDAP_url,file_name, logger):
     url=ERDDAP_url+file_name+'.nc'
@@ -45,6 +47,43 @@ def search_nc(path):
     files_nc.sort()
     return files_nc
 
+
+def _detect_water_parameter(var_name, var):
+    """Classify only the seawater variables supported by the L1 workflow."""
+    name = var_name.upper()
+    if "_QC" in name:
+        return None
+    standard_name = str(getattr(var, "standard_name", "")).lower()
+    urn = str(getattr(var, "sdn_parameter_urn", "")).upper()
+    if (
+        name == "TEMP"
+        or name.startswith("TEMP_")
+        or standard_name == "sea_water_temperature"
+        or urn.startswith("SDN:P01::TEMPPR")
+    ):
+        return "TEMP"
+    if (
+        name == "PSAL"
+        or name.startswith("PSAL_")
+        or standard_name == "sea_water_salinity"
+        or urn.startswith("SDN:P01::PSLT")
+    ):
+        return "PSAL"
+    if (
+        name.startswith(("DOX", "DOXY"))
+        or "oxygen_in_sea_water" in standard_name
+        or urn.startswith("SDN:P01::DOX")
+    ):
+        return "DOX"
+    if (
+        name == "CNDC"
+        or name.startswith("CNDC_")
+        or standard_name == "sea_water_electrical_conductivity"
+        or urn.startswith("SDN:P01::CNDC")
+    ):
+        return "CNDC"
+    return None
+
 def variables_extraction(file, logger):
     Dict_DOx = {}
     Dict_Temp={}
@@ -52,30 +91,75 @@ def variables_extraction(file, logger):
     Dict_Sal = {}
 
     variable_types = {
-        'SDN:P01::DOX': ('Oxygen', Dict_DOx),
-        'SDN:P01::TEMP': ('Temperature', Dict_Temp),
-        'SDN:P01::CNDC': ('Conductivity', Dict_Cnd),
-        'SDN:P01::PSAL': ('Salinity', Dict_Sal),
+        'DOX': ('Oxygen', Dict_DOx),
+        'TEMP': ('Temperature', Dict_Temp),
+        'CNDC': ('Conductivity', Dict_Cnd),
+        'PSAL': ('Salinity', Dict_Sal),
     }
     for var_name, var in file.variables.items():
-        if not hasattr(var, 'sdn_parameter_urn'):
+        parameter = _detect_water_parameter(var_name, var)
+        if parameter is None:
             continue
-        urn = var.sdn_parameter_urn
-        for var_id, (label, target_dict) in variable_types.items():
-            if urn.startswith(var_id):
-                print('{0} data present in variable: {1}'.format(label,var_name))
-                logger.info("{0} data present in variable: {1}".format(label,var_name))
-                target_dict[var_name] = _series_from_nc_variable(var, var_name)
-                qc_name = var_name + '_QC'
-                if qc_name in file.variables:
-                    target_dict[qc_name] = _series_from_nc_variable(file.variables[qc_name], qc_name)
-                else:
-                    target_dict[qc_name] = pd.Series(
-                        np.ones(len(target_dict[var_name]), dtype=int),
-                        name=qc_name
-                    )
-                break
+        label, target_dict = variable_types[parameter]
+        print('{0} data present in variable: {1}'.format(label,var_name))
+        logger.info("{0} data present in variable: {1}".format(label,var_name))
+        target_dict[var_name] = _series_from_nc_variable(var, var_name)
+        if 'sensor_id' in file.variables:
+            finite = np.isfinite(np.asarray(target_dict[var_name], dtype=float))
+            sensor_values = np.asarray(file.variables['sensor_id'][:]).astype(str)
+            instruments = sorted(
+                {value.strip() for value in sensor_values[finite] if value.strip()}
+            )
+            if instruments:
+                target_dict[var_name].attrs['instrument'] = ', '.join(instruments)
+        qc_name = var_name + '_QC'
+        if qc_name in file.variables:
+            target_dict[qc_name] = _series_from_nc_variable(file.variables[qc_name], qc_name)
+        else:
+            target_dict[qc_name] = pd.Series(
+                np.ones(len(target_dict[var_name]), dtype=int),
+                name=qc_name
+            )
     return Dict_DOx, Dict_Temp, Dict_Cnd, Dict_Sal
+
+
+def consolidate_time_axis(Time, dictionaries):
+    """Keep water rows and merge only identical finite values at each timestamp."""
+    times = pd.DatetimeIndex(pd.to_datetime(Time))
+    data_series = [
+        series
+        for dictionary in dictionaries
+        for name, series in dictionary.items()
+        if "_QC" not in name
+    ]
+    if not data_series:
+        raise ValueError("No supported seawater variables were found")
+    relevant = np.zeros(len(times), dtype=bool)
+    for series in data_series:
+        relevant |= np.isfinite(np.asarray(series, dtype=float))
+    if not relevant.any():
+        raise ValueError("Supported seawater variables contain no finite observations")
+    selected_times = times[relevant]
+
+    for dictionary in dictionaries:
+        for name, series in list(dictionary.items()):
+            selected = pd.Series(np.asarray(series)[relevant], index=selected_times)
+
+            def one_value(group):
+                values = pd.unique(group.dropna())
+                if len(values) > 1:
+                    raise ValueError(
+                        f"Conflicting {name} values at timestamp {group.name}"
+                    )
+                return values[0] if len(values) else np.nan
+
+            consolidated = selected.groupby(level=0, sort=True).agg(one_value)
+            consolidated.name = name
+            consolidated.attrs = dict(series.attrs)
+            dictionary[name] = consolidated.reset_index(drop=True)
+            dictionary[name].attrs = dict(consolidated.attrs)
+
+    return pd.DatetimeIndex(selected_times.unique()).sort_values()
 
 def Basic_stats(Var, logger):
     Mean = np.nanmean(Var)
@@ -215,7 +299,9 @@ def Outlier_test(Time, Var, Var_QC, Type, config, logger):
     print("Number of QC changes after Outlier test: {}".format(Changes))
     logger.info("Number of QC changes after Outlier test: {}".format(Changes))
 
-    return pd.Series(df.QC.values, index=Var.index, name=Var_QC.name), pd.Series(df.Check.values, index=Var.index)
+    result = pd.Series(df.QC.values, index=Var.index, name=Var_QC.name)
+    result.attrs = dict(Var_QC.attrs)
+    return result, pd.Series(df.Check.values, index=Var.index)
 
 def Final_Figure(file_name,Time,Var,Check_GR,Check_SP,Check_ROC,Check_FL,Check_OU,Type, logger):
     df_non_nan = pd.DataFrame({
@@ -301,7 +387,10 @@ def Final_Figure(file_name,Time,Var,Check_GR,Check_SP,Check_ROC,Check_FL,Check_O
     ax[0].set_title('{0} - {1}'.format(file_name,Type))
     plt.show()
 
-def QC_L1_netcdf(Time, Dict_Temp, Dict_Cnd, Dict_DOx, Dict_Sal, output_name, logger):
+def QC_L1_netcdf(
+    Time, Dict_Temp, Dict_Cnd, Dict_DOx, Dict_Sal, output_name, logger,
+    source_attrs=None,
+):
 
     Path("Data_L1").mkdir(exist_ok=True)
 
@@ -310,9 +399,21 @@ def QC_L1_netcdf(Time, Dict_Temp, Dict_Cnd, Dict_DOx, Dict_Sal, output_name, log
         for Var in Dict:
             if "Check" in Var:
                 continue
-            data_vars[Var] = ("time", Dict[Var].values)
+            values = Dict[Var].values
+            if "_QC" in Var:
+                numeric = np.asarray(values, dtype=float)
+                values = np.where(np.isfinite(numeric), numeric, 9).astype(np.int8)
+            data_vars[Var] = ("time", values)
 
     ds_out = xr.Dataset(data_vars=data_vars,coords={"time": Time})
+    for Dict in [Dict_Temp, Dict_Cnd, Dict_DOx, Dict_Sal]:
+        for Var, series in Dict.items():
+            if Var in ds_out and getattr(series, "attrs", None):
+                ds_out[Var].attrs.update(series.attrs)
+                if "_QC" in Var:
+                    ds_out[Var].attrs.pop("_Unsigned", None)
+                    ds_out[Var].attrs.pop("_FillValue", None)
+    ds_out.attrs.update(dict(source_attrs or {}))
 
     output_path = "Data_L1/{}.nc".format(output_name)
     ds_out.to_netcdf(output_path)
