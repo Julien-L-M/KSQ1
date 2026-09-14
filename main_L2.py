@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""Explicit EMSO L2 scientific QC for one-dimensional moored time series."""
+### Explicit EMSO L2 scientific QC for one-dimensional time series.
+### code written by Beatrice Giambenedetti, beatrice.giambenedetti@ingv.it
 
 from __future__ import annotations
 

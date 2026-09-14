@@ -1,6 +1,6 @@
 ### This code is the main part of the L1 QC for EMSO ERRDAP files
 ###code written by Julien Le Meur, jlemeur@ogs.it
-###edited by Beatrice Giambenedetti on June 2026, beatrice.giambenedetti@ingv.it
+###edited by Beatrice Giambenedetti, beatrice.giambenedetti@ingv.it
 
 #Libraries import
 import argparse
@@ -46,7 +46,8 @@ DEFAULT_ERDDAP_URL = "https://erddap.emso.eu/erddap/tabledap/"
 
 DEFAULT_DATASET_ID = "E2M3A_2022"
 FIGURE_DIR = Path("Figures_L1")
-DEPTH_TYPO_PATTERN = re.compile(r"^DEP(?:TH?|H)$", re.IGNORECASE)
+# Accept common omissions, transpositions and repeated letters around DEPTH.
+DEPTH_TYPO_PATTERN = re.compile(r"^DEP(?:H|T|HT|T{1,2}H{1,2})$", re.IGNORECASE)
 
 
 def find_depth_variable(file):
