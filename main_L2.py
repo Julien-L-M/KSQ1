@@ -13,6 +13,7 @@ import xarray as xr
 import gsw
 
 from L2_plots import save_l2_overview_plot
+from variable_naming import is_valid_variable_name
 
 
 # =============================================================================
@@ -96,6 +97,8 @@ SUMMARY_COLUMNS = [
 
 def detect_parameter(name, attrs=None):
     """Identify only the TEMP, PSAL and dissolved-oxygen variables used here."""
+    if not is_valid_variable_name(name):
+        return None
     attrs = attrs or {}
     upper_name = name.upper()
     standard_name = str(attrs.get("standard_name", "")).lower()

@@ -11,6 +11,7 @@ import pandas as pd
 matplotlib.use("Agg")
 
 from QC_L1_functions import Final_Figure, _detect_water_parameter, consolidate_time_axis
+from variable_naming import is_valid_variable_name
 
 
 class FinalFigureTests(unittest.TestCase):
@@ -54,6 +55,19 @@ class FinalFigureTests(unittest.TestCase):
                     standard_name=standard_name, sdn_parameter_urn=urn
                 )
                 self.assertEqual(_detect_water_parameter(name, variable), expected)
+
+    def test_variable_names_use_shared_regex(self):
+        valid = ["TEMP", "TEMP_1200", "DOX2", "DOXY", "TEMP_QC_L1"]
+        invalid = ["TEMP 1200", "TEMP-1200", "1200_TEMP", "TEMP__1200", "TEMP_"]
+        for name in valid:
+            with self.subTest(name=name):
+                self.assertTrue(is_valid_variable_name(name))
+        for name in invalid:
+            with self.subTest(name=name):
+                self.assertFalse(is_valid_variable_name(name))
+
+        variable = SimpleNamespace(standard_name="sea_water_temperature")
+        self.assertIsNone(_detect_water_parameter("TEMP-1200", variable))
 
     def test_each_panel_has_the_correct_annotation_and_salinity_label(self):
         times = pd.date_range("2026-01-01", periods=4, freq="h")

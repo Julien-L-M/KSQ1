@@ -200,6 +200,7 @@ class L2WorkflowTests(unittest.TestCase):
         attrs = {"standard_name": "temperature_of_analysis_of_sea_water",
                  "sdn_parameter_urn": "SDN:P01::TEMPMEAS"}
         self.assertIsNone(main_L2.detect_parameter("TMES_1", attrs))
+        self.assertIsNone(main_L2.detect_parameter("TEMP-1200", {"standard_name": "sea_water_temperature"}))
 
     def test_output_round_trip_and_file_names(self):
         result, summary = main_L2.run_l2_qc(self.input_file, checks=self.disabled_checks())

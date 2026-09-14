@@ -11,6 +11,7 @@ from matplotlib import pyplot as plt
 import requests
 from pathlib import Path
 import xarray as xr
+from variable_naming import is_valid_variable_name
 
 def _series_from_nc_variable(var, name, row_mask=None):
     data = var[:]
@@ -67,6 +68,8 @@ def search_nc(path):
 
 def _detect_water_parameter(var_name, var):
     """Classify only the seawater variables supported by the L1 workflow."""
+    if not is_valid_variable_name(var_name):
+        return None
     name = var_name.upper()
     if "_QC" in name:
         return None
