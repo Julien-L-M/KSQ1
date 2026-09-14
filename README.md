@@ -22,6 +22,7 @@ The L2 workflow currently supports one-dimensional `time` series for temperature
 - `Data_L1/`: L1 NetCDF inputs to L2; NetCDF contents are ignored by Git.
 - `Data_L2/`: generated L2 NetCDF files; ignored by Git.
 - `Figures_L2/`: generated L2 figures; ignored by Git.
+- `Figures_L1/`: generated L1 overview figures; ignored by Git.
 - `Logs/`: generated logs and L2 summary CSVs; ignored by Git.
 - `Data/*_template.csv`: blank input templates that may be copied and completed locally.
 

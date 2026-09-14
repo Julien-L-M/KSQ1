@@ -303,7 +303,7 @@ def Outlier_test(Time, Var, Var_QC, Type, config, logger):
     result.attrs = dict(Var_QC.attrs)
     return result, pd.Series(df.Check.values, index=Var.index)
 
-def Final_Figure(file_name,Time,Var,Check_GR,Check_SP,Check_ROC,Check_FL,Check_OU,Type, logger):
+def Final_Figure(file_name,Time,Var,Check_GR,Check_SP,Check_ROC,Check_FL,Check_OU,Type, logger, output_path=None):
     df_non_nan = pd.DataFrame({
         'Time': np.asarray(Time),
         'Var': np.asarray(Var),
@@ -385,6 +385,8 @@ def Final_Figure(file_name,Time,Var,Check_GR,Check_SP,Check_ROC,Check_FL,Check_O
             ax[i].set_xlabel('Time')
 
     ax[0].set_title('{0} - {1}'.format(file_name,Type))
+    if output_path is not None:
+        fig.savefig(output_path, dpi=180, bbox_inches='tight')
     plt.show()
 
 def QC_L1_netcdf(

@@ -1,4 +1,6 @@
 import unittest
+import tempfile
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -85,6 +87,16 @@ class FinalFigureTests(unittest.TestCase):
         self.assertTrue(all(axis.get_ylabel() == "Practical salinity" for axis in figure.axes))
         self.assertEqual(figure.axes[0].get_title(), "DATASET - PSAL")
         plt.close(figure)
+
+    def test_figure_is_saved_when_output_path_is_supplied(self):
+        times = pd.date_range("2026-01-01", periods=4, freq="h")
+        values = pd.Series([35.0, 35.1, 35.2, 35.3])
+        checks = [np.zeros(4, dtype=bool) for _ in range(5)]
+
+        with tempfile.TemporaryDirectory() as folder, patch("QC_L1_functions.plt.show"):
+            output_path = Path(folder) / "l1_overview.png"
+            Final_Figure("DATASET", times, values, *checks, "PSAL", Mock(), output_path)
+            self.assertTrue(output_path.is_file())
 
 
 if __name__ == "__main__":

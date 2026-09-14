@@ -44,6 +44,7 @@ OUTLIER_CONFIG = {
 DEFAULT_ERDDAP_URL = "https://erddap.emso.eu/erddap/tabledap/"
 
 DEFAULT_DATASET_ID = "E2M3A_2022"
+FIGURE_DIR = Path("Figures_L1")
 
 ###Opening of the NetCDF file###
 if __name__ == '__main__':
@@ -218,7 +219,9 @@ if __name__ == '__main__':
                     continue
                 print('Variable: {}'.format(Var))
                 print(Dict)
-                Final_Figure(file_name,Time,Dict[Var],Dict[Var + "_Check_GR"],Dict[Var + "_Check_SP"],Dict[Var + "_Check_ROC"],Dict[Var + "_Check_FL"],Dict[Var + "_Check_OU"],Type, logger)
+                FIGURE_DIR.mkdir(exist_ok=True)
+                figure_path = FIGURE_DIR / f"{file_name}_{Var}_L1_QC.png"
+                Final_Figure(file_name,Time,Dict[Var],Dict[Var + "_Check_GR"],Dict[Var + "_Check_SP"],Dict[Var + "_Check_ROC"],Dict[Var + "_Check_FL"],Dict[Var + "_Check_OU"],Type, logger, figure_path)
         if not args.no_figures:
             apply_Figure(Dict_Temp, "TEMP")
             apply_Figure(Dict_Cnd, "CNDC")

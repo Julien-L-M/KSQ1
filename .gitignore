@@ -25,6 +25,7 @@ l2_config.*
 !/Data_L1/README.txt
 /Data_L2/*
 !/Data_L2/README.txt
+/Figures_L1/
 /Figures_L2/
 /Logs/
 /Test_data_South_Adriatic_E2M3A/
