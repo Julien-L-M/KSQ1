@@ -12,13 +12,30 @@ import requests
 from pathlib import Path
 import xarray as xr
 
-def _series_from_nc_variable(var, name):
+def _series_from_nc_variable(var, name, row_mask=None):
     data = var[:]
     if hasattr(data, "filled"):
         data = data.astype(float).filled(np.nan)
+    if row_mask is not None:
+        data = data[row_mask]
     series = pd.Series(data, name=name)
     series.attrs = dict(var.__dict__)
     return series
+
+
+def sensor_ids_from_nc(file):
+    if "sensor_id" not in file.variables:
+        raise ValueError("The NetCDF file has no sensor_id variable")
+    raw_values = np.asarray(file.variables["sensor_id"][:])
+    if raw_values.ndim == 1:
+        return np.asarray([str(value).strip() for value in raw_values])
+    return np.asarray([
+        "".join(
+            value.decode() if isinstance(value, bytes) else str(value)
+            for value in row
+        ).strip()
+        for row in raw_values
+    ])
 
 def ERDDAP_download(ERDDAP_url,file_name, logger):
     url=ERDDAP_url+file_name+'.nc'
@@ -84,7 +101,7 @@ def _detect_water_parameter(var_name, var):
         return "CNDC"
     return None
 
-def variables_extraction(file, logger):
+def variables_extraction(file, logger, row_mask=None):
     Dict_DOx = {}
     Dict_Temp={}
     Dict_Cnd={}
@@ -103,10 +120,12 @@ def variables_extraction(file, logger):
         label, target_dict = variable_types[parameter]
         print('{0} data present in variable: {1}'.format(label,var_name))
         logger.info("{0} data present in variable: {1}".format(label,var_name))
-        target_dict[var_name] = _series_from_nc_variable(var, var_name)
+        target_dict[var_name] = _series_from_nc_variable(var, var_name, row_mask)
         if 'sensor_id' in file.variables:
             finite = np.isfinite(np.asarray(target_dict[var_name], dtype=float))
-            sensor_values = np.asarray(file.variables['sensor_id'][:]).astype(str)
+            sensor_values = sensor_ids_from_nc(file)
+            if row_mask is not None:
+                sensor_values = sensor_values[row_mask]
             instruments = sorted(
                 {value.strip() for value in sensor_values[finite] if value.strip()}
             )
@@ -114,7 +133,9 @@ def variables_extraction(file, logger):
                 target_dict[var_name].attrs['instrument'] = ', '.join(instruments)
         qc_name = var_name + '_QC'
         if qc_name in file.variables:
-            target_dict[qc_name] = _series_from_nc_variable(file.variables[qc_name], qc_name)
+            target_dict[qc_name] = _series_from_nc_variable(
+                file.variables[qc_name], qc_name, row_mask
+            )
         else:
             target_dict[qc_name] = pd.Series(
                 np.ones(len(target_dict[var_name]), dtype=int),

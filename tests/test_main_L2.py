@@ -75,6 +75,26 @@ class L2WorkflowTests(unittest.TestCase):
         self.assertTrue((summary["status"] == "not_evaluated").all())
         self.assertIn("source history", result.attrs["history"])
 
+    def test_derives_psal_from_conductivity_with_teos10_when_psal_is_absent(self):
+        dataset = self.dataset.drop_vars(["PSAL", "PSAL_QC_L1"]).assign({
+            "CNDC": xr.DataArray(
+                np.full(6, 42.914), dims="time",
+                attrs={"standard_name": "sea_water_electrical_conductivity", "units": "S/m"},
+            ),
+            "CNDC_QC_L1": xr.DataArray(np.ones(6, dtype=np.int8), dims="time"),
+        }).assign_attrs(geospatial_vertical_min=100.0, geospatial_vertical_max=100.0,
+                        geospatial_lat_min=37.0)
+        input_file = self.folder / "conductivity_only_L1_QC.nc"
+        dataset.to_netcdf(input_file)
+
+        result, summary = main_L2.run_l2_qc(input_file, checks=self.disabled_checks())
+
+        self.assertIn("PSAL", result)
+        self.assertEqual(result["PSAL"].attrs["comment"], "Derived with TEOS-10 gsw.SP_from_C.")
+        self.assertIn("TEOS-10", result["PSAL"].attrs["pressure_source"])
+        np.testing.assert_allclose(result["PSAL_QC_L1"], 1)
+        self.assertEqual(summary.query("variable == 'PSAL'").shape[0], 5)
+
     def test_calibration_is_applied_before_climatology(self):
         calibration = self.write_csv("calibration.csv", [{
             "variable": "TEMP", "start_time": "2024-01-02", "end_time": "2024-01-02",

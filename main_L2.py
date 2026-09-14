@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import xarray as xr
+import gsw
 
 from L2_plots import save_l2_overview_plot
 
@@ -113,12 +114,125 @@ def detect_parameter(name, attrs=None):
             or "oxygen_in_sea_water" in standard_name
             or urn.startswith("SDN:P01::DOX")):
         return "DOX"
+    if (upper_name == "CNDC" or upper_name.startswith("CNDC_")
+            or standard_name == "sea_water_electrical_conductivity"
+            or urn.startswith("SDN:P01::CNDC")):
+        return "CNDC"
     return None
 
 
 def data_variables(ds):
     return [name for name, data in ds.data_vars.items()
             if detect_parameter(name, data.attrs) in SUPPORTED_PARAMETERS]
+
+
+def _find_parameter_variable(ds, parameter):
+    matches = [name for name, data in ds.data_vars.items()
+               if detect_parameter(name, data.attrs) == parameter]
+    return matches[0] if matches else None
+
+
+def _conductivity_to_millisiemens_per_cm(data):
+    units = str(data.attrs.get("units", "")).strip().lower().replace(" ", "")
+    if units in {"s/m", "s.m-1", "sm-1", "siemenspermeter"}:
+        return data * 10.0
+    if units in {
+        "ms/cm", "ms.cm-1", "mscm-1", "millisiemenspercentimeter",
+        "millisiemenspercentimetre", "millisiemens/centimeter",
+        "millisiemens/centimetre",
+    }:
+        return data
+    raise ValueError(
+        f"{data.name}: unsupported conductivity units {data.attrs.get('units')!r}; "
+        "expected S/m or mS/cm for TEOS-10 salinity derivation"
+    )
+
+
+def _find_coordinate_or_variable(ds, names):
+    for name in names:
+        if name in ds:
+            return ds[name]
+    return None
+
+
+def derive_psal_from_conductivity(ds):
+    """Add TEOS-10 practical salinity when L1 contains conductivity only."""
+    if _find_parameter_variable(ds, "PSAL") is not None:
+        return ds
+    conductivity_name = _find_parameter_variable(ds, "CNDC")
+    temperature_name = _find_parameter_variable(ds, "TEMP")
+    if conductivity_name is None or temperature_name is None:
+        return ds
+
+    conductivity = ds[conductivity_name]
+    temperature = ds[temperature_name]
+    validate_time_series(conductivity)
+    validate_time_series(temperature)
+    if conductivity.dims != temperature.dims:
+        raise ValueError("Conductivity and temperature dimensions must match for PSAL derivation")
+
+    pressure = _find_coordinate_or_variable(ds, ("PRES", "pressure"))
+    pressure_source = "PRES"
+    if pressure is not None:
+        if pressure.dims != conductivity.dims:
+            raise ValueError("Pressure dimensions must match conductivity for PSAL derivation")
+        pressure_values = np.asarray(pressure.values, dtype=float)
+        pressure_units = str(pressure.attrs.get("units", "")).lower()
+        if "pa" in pressure_units and "dbar" not in pressure_units:
+            pressure_values = pressure_values / 10000.0
+    else:
+        depth = _find_coordinate_or_variable(ds, ("DEPH", "DEPTH", "depth"))
+        latitude = _find_coordinate_or_variable(ds, ("latitude", "LATITUDE", "lat", "LAT"))
+        if depth is None:
+            vertical_min = ds.attrs.get("geospatial_vertical_min")
+            vertical_max = ds.attrs.get("geospatial_vertical_max")
+            if vertical_min is not None and vertical_max is not None and float(vertical_min) == float(vertical_max):
+                depth = xr.DataArray(float(vertical_min), name="geospatial_vertical")
+        if latitude is None:
+            latitude_value = ds.attrs.get("geospatial_lat_min", ds.attrs.get("geospatial_lat_max"))
+            if latitude_value is not None:
+                latitude = xr.DataArray(float(latitude_value), name="geospatial_latitude")
+        if depth is None or latitude is None:
+            raise ValueError(
+                "PSAL derivation needs PRES or both depth (DEPH/DEPTH) and latitude"
+            )
+        if depth.ndim > 0 and depth.dims != conductivity.dims:
+            raise ValueError("Depth dimensions must match conductivity for PSAL derivation")
+        depth_values = np.asarray(depth.values, dtype=float)
+        latitude_values = np.asarray(latitude.values, dtype=float)
+        if latitude_values.ndim == 0:
+            latitude_values = np.full(depth_values.shape, float(latitude_values))
+        elif latitude.dims != conductivity.dims:
+            raise ValueError("Latitude dimensions must match conductivity for PSAL derivation")
+        pressure_values = gsw.p_from_z(-depth_values, latitude_values)
+        pressure_source = "TEOS-10 pressure from depth and latitude"
+
+    salinity = gsw.SP_from_C(
+        np.asarray(_conductivity_to_millisiemens_per_cm(conductivity).values, dtype=float),
+        np.asarray(temperature.values, dtype=float),
+        pressure_values,
+    )
+    ds["PSAL"] = xr.DataArray(
+        salinity, dims=conductivity.dims, coords=conductivity.coords,
+        name="PSAL",
+        attrs={
+            "standard_name": "sea_water_practical_salinity",
+            "long_name": "TEOS-10 practical salinity derived from conductivity",
+            "units": "1",
+            "comment": "Derived with TEOS-10 gsw.SP_from_C.",
+            "conductivity_source": conductivity_name,
+            "temperature_source": temperature_name,
+            "pressure_source": pressure_source,
+        },
+    )
+    qc_name = f"{conductivity_name}_QC_L1"
+    if qc_name in ds and "PSAL_QC_L1" not in ds:
+        ds["PSAL_QC_L1"] = ds[qc_name].copy(deep=True)
+        ds["PSAL_QC_L1"].attrs.update({
+            "long_name": "QC flags inherited from conductivity for derived salinity",
+            "source": qc_name,
+        })
+    return ds
 
 
 def validate_time_series(data):
@@ -685,6 +799,7 @@ def run_l2_qc(l1_file, checks=None, calibration_file=None,
     # LOAD L1
     with xr.open_dataset(l1_file) as opened:
         ds_l1 = opened.load()
+    ds_l1 = derive_psal_from_conductivity(ds_l1)
 
     # INITIALISE L2 FROM L1 (the L1 variables remain untouched)
     ds_l2 = ds_l1.copy(deep=True)

@@ -24,7 +24,7 @@ logger = logging.getLogger()
 
 
 #Functions import
-from QC_L1_functions import ERDDAP_download,search_nc, variables_extraction,consolidate_time_axis,Basic_stats,Gross_Range_test,Spike_test,Rate_of_Change_test,Flat_Line_test,Outlier_test,Final_Figure,QC_L1_netcdf
+from QC_L1_functions import ERDDAP_download,search_nc, variables_extraction, sensor_ids_from_nc, consolidate_time_axis,Basic_stats,Gross_Range_test,Spike_test,Rate_of_Change_test,Flat_Line_test,Outlier_test,Final_Figure,QC_L1_netcdf
 
 #Settings
 GROSS_RANGE_LIMITS = {
@@ -62,10 +62,23 @@ if __name__ == '__main__':
         "--no-figures", action="store_true",
         help="skip interactive diagnostic figures",
     )
+    parser.add_argument(
+        "--sensor-id", default=None,
+        help="process only rows from this NetCDF sensor_id",
+    )
+    parser.add_argument(
+        "--depth", type=float, default=None,
+        help="process only rows at this depth in metres",
+    )
     args = parser.parse_args()
 
     ERDDAP_url=args.erddap_url
     file_name=args.dataset_id
+    product_name = file_name
+    if args.sensor_id:
+        product_name += f"_{args.sensor_id}"
+    if args.depth is not None:
+        product_name += f"_{args.depth:g}m"
     logger.info("Dataset: %s", file_name)
     path = "Data"
     Downloaded_file = None
@@ -88,8 +101,34 @@ if __name__ == '__main__':
 
     for file in files_nc:
         ERRDAP_file=nc.Dataset(file)
+        row_mask = None
+        if args.sensor_id:
+            sensor_values = sensor_ids_from_nc(ERRDAP_file)
+            row_mask = sensor_values == args.sensor_id
+            if not row_mask.any():
+                available = sorted(set(sensor_values))
+                raise ValueError(
+                    f"Sensor ID not found: {args.sensor_id}. Available IDs: {available}"
+                )
+            print(f"Filtering to sensor_id: {args.sensor_id}")
+        if args.depth is not None:
+            if "DEPH" not in ERRDAP_file.variables:
+                raise ValueError("The NetCDF file has no DEPH variable for depth filtering")
+            depth_values = np.asarray(ERRDAP_file["DEPH"][:], dtype=float)
+            depth_mask = np.isclose(depth_values, args.depth, rtol=0, atol=1e-6)
+            row_mask = depth_mask if row_mask is None else row_mask & depth_mask
+            if not row_mask.any():
+                available = sorted(set(depth_values[np.isfinite(depth_values)]))
+                raise ValueError(
+                    f"Depth not found: {args.depth}. Available depths: {available}"
+                )
+            print(f"Filtering to depth: {args.depth:g} m")
         Time=pd.to_datetime(ERRDAP_file['time'][:],unit='s')
-        Dict_DOx, Dict_Temp, Dict_Cnd, Dict_Sal=variables_extraction(ERRDAP_file, logger)
+        if row_mask is not None:
+            Time = Time[row_mask]
+        Dict_DOx, Dict_Temp, Dict_Cnd, Dict_Sal=variables_extraction(
+            ERRDAP_file, logger, row_mask=row_mask
+        )
         Time = consolidate_time_axis(
             Time, [Dict_DOx, Dict_Temp, Dict_Cnd, Dict_Sal]
         )
@@ -220,15 +259,15 @@ if __name__ == '__main__':
                 print('Variable: {}'.format(Var))
                 print(Dict)
                 FIGURE_DIR.mkdir(exist_ok=True)
-                figure_path = FIGURE_DIR / f"{file_name}_{Var}_L1_QC.png"
-                Final_Figure(file_name,Time,Dict[Var],Dict[Var + "_Check_GR"],Dict[Var + "_Check_SP"],Dict[Var + "_Check_ROC"],Dict[Var + "_Check_FL"],Dict[Var + "_Check_OU"],Type, logger, figure_path)
+                figure_path = FIGURE_DIR / f"{product_name}_{Var}_L1_QC.png"
+                Final_Figure(product_name,Time,Dict[Var],Dict[Var + "_Check_GR"],Dict[Var + "_Check_SP"],Dict[Var + "_Check_ROC"],Dict[Var + "_Check_FL"],Dict[Var + "_Check_OU"],Type, logger, figure_path)
         if not args.no_figures:
             apply_Figure(Dict_Temp, "TEMP")
             apply_Figure(Dict_Cnd, "CNDC")
             apply_Figure(Dict_DOx, "DOX")
             apply_Figure(Dict_Sal, "PSAL")
 
-        output_name = "{}_L1_QC".format(file_name)
+        output_name = "{}_L1_QC".format(product_name)
         logger.info("Saved output: %s", output_name)
         QC_L1_netcdf(
             Time, Dict_Temp, Dict_Cnd, Dict_DOx, Dict_Sal, output_name, logger,

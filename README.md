@@ -34,6 +34,10 @@ py -m venv .venv
 python -m pip install -r requirements.txt
 ```
 
+L2 uses the `gsw` TEOS-10 package. When PSAL is absent but CNDC and TEMP are
+available, it derives practical salinity with `gsw.SP_from_C`, using measured
+pressure or fixed-station depth and latitude metadata.
+
 ## Running the L1 workflow
 
 L1 can download a dataset from EMSO ERDDAP or process a NetCDF file already present in `Data/`.
