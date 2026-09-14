@@ -59,13 +59,19 @@ You can change `DEFAULT_DATASET_ID` in the script or supply the dataset ID on th
 python main_L1.py --dataset-id YOUR_ERDDAP_DATASET_ID
 ```
 
-The script first tries to download:
+The script downloads:
 
 ```text
 https://erddap.emso.eu/erddap/tabledap/YOUR_ERDDAP_DATASET_ID.nc
 ```
 
-If the download fails, L1 processes local `.nc` files found in `Data/`. It stops with a clear error if neither a download nor a local file is available. Use `--no-figures` when interactive L1 figures are not wanted.
+If the download fails, L1 stops with an error and does not process another local dataset by accident. Use `--no-figures` when interactive L1 figures are not wanted.
+
+Both L1 and L2 operate on one-dimensional, single time series. If a NetCDF
+file contains multiple instruments or depths, select one L1 series with
+`--sensor-id SENSOR_ID` and/or `--depth DEPTH_IN_METRES`. L1 accepts the
+standard `DEPTH` variable name and the legacy `DEPH` spelling; likely depth
+name typos are reported when filtering.
 
 ### 2. L1 variables and checks
 

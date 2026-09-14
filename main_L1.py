@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 import netCDF4 as nc
 import logging
+import re
 from pathlib import Path
 
 #Log file settings
@@ -24,7 +25,7 @@ logger = logging.getLogger()
 
 
 #Functions import
-from QC_L1_functions import ERDDAP_download,search_nc, variables_extraction, sensor_ids_from_nc, consolidate_time_axis,Basic_stats,Gross_Range_test,Spike_test,Rate_of_Change_test,Flat_Line_test,Outlier_test,Final_Figure,QC_L1_netcdf
+from QC_L1_functions import ERDDAP_download, variables_extraction, sensor_ids_from_nc, consolidate_time_axis,Basic_stats,Gross_Range_test,Spike_test,Rate_of_Change_test,Flat_Line_test,Outlier_test,Final_Figure,QC_L1_netcdf
 
 #Settings
 GROSS_RANGE_LIMITS = {
@@ -45,6 +46,23 @@ DEFAULT_ERDDAP_URL = "https://erddap.emso.eu/erddap/tabledap/"
 
 DEFAULT_DATASET_ID = "E2M3A_2022"
 FIGURE_DIR = Path("Figures_L1")
+DEPTH_TYPO_PATTERN = re.compile(r"^DEP(?:TH?|H)$", re.IGNORECASE)
+
+
+def find_depth_variable(file):
+    for name in ("DEPTH", "depth", "DEPH"):
+        if name in file.variables:
+            return name
+
+    near_matches = [
+        name for name in file.variables
+        if DEPTH_TYPO_PATTERN.fullmatch(name)
+        and not name.upper().endswith("_QC")
+    ]
+    if near_matches:
+        logger.warning("Using likely depth variable name: %s", near_matches[0])
+        return near_matches[0]
+    return None
 
 ###Opening of the NetCDF file###
 if __name__ == '__main__':
@@ -80,24 +98,14 @@ if __name__ == '__main__':
     if args.depth is not None:
         product_name += f"_{args.depth:g}m"
     logger.info("Dataset: %s", file_name)
-    path = "Data"
-    Downloaded_file = None
-
     try:
         Downloaded_file=ERDDAP_download(ERDDAP_url,file_name, logger)
         logger.info("Downloaded file: %s", Downloaded_file)
     except Exception as exc:
-        print("Download failed. Continuing with local NetCDF files in Data if available.")
-        print("Download error: {}".format(exc))
-        logger.warning("Download failed. Continuing with local NetCDF files in Data if available: %s", exc)
+        logger.error("Download failed for %s: %s", file_name, exc)
+        raise SystemExit(f"ERROR: download failed for {file_name}: {exc}") from exc
 
-    # A successful run processes only the requested download. Local files are
-    # a fallback for offline use, not additional inputs to the same product.
-    files_nc = [str(Downloaded_file)] if Downloaded_file else search_nc(path)
-    if not files_nc:
-        raise FileNotFoundError(
-            "No NetCDF files found in Data. Retry when ERDDAP is accessible or add a local .nc file to Data."
-        )
+    files_nc = [str(Downloaded_file)]
 
     for file in files_nc:
         ERRDAP_file=nc.Dataset(file)
@@ -112,9 +120,14 @@ if __name__ == '__main__':
                 )
             print(f"Filtering to sensor_id: {args.sensor_id}")
         if args.depth is not None:
-            if "DEPH" not in ERRDAP_file.variables:
-                raise ValueError("The NetCDF file has no DEPH variable for depth filtering")
-            depth_values = np.asarray(ERRDAP_file["DEPH"][:], dtype=float)
+            depth_name = find_depth_variable(ERRDAP_file)
+            if depth_name is None:
+                available = sorted(ERRDAP_file.variables)
+                raise ValueError(
+                    "The NetCDF file has no DEPTH variable or likely typo; "
+                    f"available variables: {available}"
+                )
+            depth_values = np.asarray(ERRDAP_file[depth_name][:], dtype=float)
             depth_mask = np.isclose(depth_values, args.depth, rtol=0, atol=1e-6)
             row_mask = depth_mask if row_mask is None else row_mask & depth_mask
             if not row_mask.any():
