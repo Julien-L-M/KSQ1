@@ -206,7 +206,9 @@ Independent reference observations are compared with the mooring measurements.
 
 The formal automatic reference check matches a reference observation to the nearest instrument sample within the configured `time_tolerance` and evaluates:
 
-`absolute difference = |instrument - reference|`
+$$
+\Delta_{\mathrm{abs}} = \left| x_{\mathrm{instrument}} - x_{\mathrm{reference}} \right|
+$$
 
 against `max_abs_difference`.
 
@@ -229,13 +231,20 @@ The drift diagnostic uses repeated independent reference observations within a d
 
 For matched observations it calculates residuals as:
 
-`residual = instrument - reference`
+$$
+r(t) = x_{\mathrm{instrument}}(t) - x_{\mathrm{reference}}(t)
+$$
 
 Potential residual outliers are identified using a robust median/MAD criterion before the linear trend is estimated.
 
 A linear regression is then fitted against elapsed time in days:
 
-`residual = intercept + drift_per_day × elapsed_days`
+$$
+r(t) = a + b\,t
+$$
+
+where `a` is the intercept and `b` is the estimated drift rate per day.
+
 
 The resulting `drift_per_day` is compared with the configurable `max_abs_slope_per_day`.
 
