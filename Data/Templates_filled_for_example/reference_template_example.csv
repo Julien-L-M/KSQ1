@@ -1,0 +1,83 @@
+time,variable,value,units,source,comment
+3/23/2013,TEMP,13.9935,degC,ADREX-1,Cruise=ADREX-1; latitude=41.53279; longitude=18.08582; distance_from_E2M3A=0.22 km
+3/23/2013,PSAL,38.8122,Dmnless,ADREX-1,Cruise=ADREX-1; latitude=41.53279; longitude=18.08582; distance_from_E2M3A=0.22 km
+10/20/2014,TEMP,14.4103,degC,ADREX-2014-SED,Cruise=ADREX-2014-SED; latitude=41.52604; longitude=18.05104; distance_from_E2M3A=At E2M3A
+10/20/2014,PSAL,38.8722,Dmnless,ADREX-2014-SED,Cruise=ADREX-2014-SED; latitude=41.52604; longitude=18.05104; distance_from_E2M3A=At E2M3A
+10/31/2024,TEMP,14.6919,degC,EMSO-SA24,Cruise=EMSO-SA24; latitude=41.5392; longitude=18.06976; distance_from_E2M3A=At E2M3A
+10/31/2024,PSAL,38.9729,Dmnless,EMSO-SA24,Cruise=EMSO-SA24; latitude=41.5392; longitude=18.06976; distance_from_E2M3A=At E2M3A
+10/31/2024,PSAL,38.9665,Dmnless,EMSO-SA24,Cruise=EMSO-SA24; latitude=41.5392; longitude=18.06976; distance_from_E2M3A=At E2M3A
+11/4/2024,TEMP,14.6873,degC,EMSO-SA24,Cruise=EMSO-SA24; latitude=41.53912; longitude=18.06986; distance_from_E2M3A=At E2M3A
+11/4/2024,PSAL,38.9722,Dmnless,EMSO-SA24,Cruise=EMSO-SA24; latitude=41.53912; longitude=18.06986; distance_from_E2M3A=At E2M3A
+11/4/2024,PSAL,38.9648,Dmnless,EMSO-SA24,Cruise=EMSO-SA24; latitude=41.53912; longitude=18.06986; distance_from_E2M3A=At E2M3A
+6/27/2023,TEMP,14.462,degC,FIX03-12,Cruise=FIX03-12; latitude=41.56312; longitude=18.06437; distance_from_E2M3A=At E2M3A
+6/27/2023,PSAL,38.9842,Dmnless,FIX03-12,Cruise=FIX03-12; latitude=41.56312; longitude=18.06437; distance_from_E2M3A=At E2M3A
+10/30/2022,TEMP,14.4362,degC,FIX03_EMSO12,Cruise=FIX03_EMSO12; latitude=42.5249; longitude=19.08076; distance_from_E2M3A=At E2M3A
+10/30/2022,PSAL,38.9634,Dmnless,FIX03_EMSO12,Cruise=FIX03_EMSO12; latitude=42.5249; longitude=19.08076; distance_from_E2M3A=At E2M3A
+9/10/2014,TEMP,14.25,degC,FIX03-RIT03,Cruise=FIX03-RIT03; latitude=41.53201; longitude=18.07332; distance_from_E2M3A=At E2M3A
+9/10/2014,PSAL,38.8505,Dmnless,FIX03-RIT03,Cruise=FIX03-RIT03; latitude=41.53201; longitude=18.07332; distance_from_E2M3A=At E2M3A
+3/22/2015,TEMP,14.3706,degC,FIX03_RIT04,Cruise=FIX03_RIT04; latitude=41.55322; longitude=18.0296; distance_from_E2M3A=At E2M3A
+3/22/2015,PSAL,38.8311,Dmnless,FIX03_RIT04,Cruise=FIX03_RIT04; latitude=41.55322; longitude=18.0296; distance_from_E2M3A=At E2M3A
+11/2/2015,TEMP,14.275,degC,FIX03-RIT05,Cruise=FIX03-RIT05; latitude=41.52516; longitude=18.06808; distance_from_E2M3A=At E2M3A
+11/2/2015,PSAL,38.7683,Dmnless,FIX03-RIT05,Cruise=FIX03-RIT05; latitude=41.52516; longitude=18.06808; distance_from_E2M3A=At E2M3A
+7/26/2017,TEMP,14.1678,degC,FIX03-RIT07,Cruise=FIX03-RIT07; latitude=41.51802; longitude=18.08452; distance_from_E2M3A=At E2M3A
+7/26/2017,PSAL,38.8346,Dmnless,FIX03-RIT07,Cruise=FIX03-RIT07; latitude=41.51802; longitude=18.08452; distance_from_E2M3A=At E2M3A
+10/10/2018,TEMP,14.0751,degC,FIX03-RIT08,Cruise=FIX03-RIT08; latitude=41.51311; longitude=18.08144; distance_from_E2M3A=At E2M3A
+10/10/2018,PSAL,38.8488,Dmnless,FIX03-RIT08,Cruise=FIX03-RIT08; latitude=41.51311; longitude=18.08144; distance_from_E2M3A=At E2M3A
+10/19/2019,TEMP,14.2608,degC,FIX03-RIT09,Cruise=FIX03-RIT09; latitude=41.54493; longitude=18.05932; distance_from_E2M3A=At E2M3A
+10/19/2019,PSAL,38.879,Dmnless,FIX03-RIT09,Cruise=FIX03-RIT09; latitude=41.54493; longitude=18.05932; distance_from_E2M3A=At E2M3A
+10/10/2008,TEMP,13.68533,degC,IT7,Cruise=IT7; latitude=41.9804; longitude=17.9317; distance_from_E2M3A=12.8 km
+10/10/2008,PSAL,38.7483,Dmnless,IT7,Cruise=IT7; latitude=41.9804; longitude=17.9317; distance_from_E2M3A=12.8 km
+11/25/2013,TEMP,14.026,degC,MATIS-RITMARE-02,Cruise=MATIS-RITMARE-02; latitude=41.53051; longitude=18.09044; distance_from_E2M3A=At E2M3A
+11/25/2013,PSAL,38.8084,Dmnless,MATIS-RITMARE-02,Cruise=MATIS-RITMARE-02; latitude=41.53051; longitude=18.09044; distance_from_E2M3A=At E2M3A
+10/13/2009,TEMP,13.6271,degC,MSM132,Cruise=MSM132; latitude=41.78316; longitude=17.70066; distance_from_E2M3A=6.88 km
+10/13/2009,PSAL,38.7119,Dmnless,MSM132,Cruise=MSM132; latitude=41.78316; longitude=17.70066; distance_from_E2M3A=6.88 km
+7/10/2010,TEMP,13.5941,degC,MSM154,Cruise=MSM154; latitude=41.56258; longitude=18.19684; distance_from_E2M3A=10.802 km
+7/10/2010,PSAL,38.696,Dmnless,MSM154,Cruise=MSM154; latitude=41.56258; longitude=18.19684; distance_from_E2M3A=10.802 km
+3/24/2019,TEMP,14.2155,degC,MAINTENANCE BOA MARS 2019,Cruise=MAINTENANCE BOA MARS 2019; latitude=41.5158; longitude=18.08428; distance_from_E2M3A=At E2M3A
+3/24/2019,PSAL,38.8696,Dmnless,MAINTENANCE BOA MARS 2019,Cruise=MAINTENANCE BOA MARS 2019; latitude=41.5158; longitude=18.08428; distance_from_E2M3A=At E2M3A
+12/5/2023,TEMP,14.5023,degC,Maintenance,Cruise=Maintenance; distance_from_E2M3A=At E2M3A
+12/5/2023,PSAL,38.9731,Dmnless,Maintenance,Cruise=Maintenance; distance_from_E2M3A=At E2M3A
+6/4/2011,TEMP,13.7483,degC,POS414,Cruise=POS414; latitude=41.56682; longitude=18.08362; distance_from_E2M3A=4.53 km
+6/4/2011,PSAL,38.6945,Dmnless,POS414,Cruise=POS414; latitude=41.56682; longitude=18.08362; distance_from_E2M3A=4.53 km
+5/31/2017,TEMP,14.1688,degC,POS514,Cruise=POS514; latitude=41.4996; longitude=18.06722; distance_from_E2M3A=3.997 km
+5/31/2017,PSAL,38.8275,Dmnless,POS514,Cruise=POS514; latitude=41.4996; longitude=18.06722; distance_from_E2M3A=3.997 km
+2/23/2008,TEMP,13.737,degC,SESAME IT1,Cruise=SESAME IT1; latitude=41.8205; longitude=17.7078; distance_from_E2M3A=3.774 km
+2/23/2008,PSAL,38.761,Dmnless,SESAME IT1,Cruise=SESAME IT1; latitude=41.8205; longitude=17.7078; distance_from_E2M3A=3.774 km
+3/8/2014,TEMP,14.1403,degC,SIRIAD-14,Cruise=SIRIAD-14; distance_from_E2M3A=At E2M3A
+3/8/2014,PSAL,38.8232,Dmnless,SIRIAD-14,Cruise=SIRIAD-14; distance_from_E2M3A=At E2M3A
+4/6/2016,TEMP,14.3333,degC,SIRIAD16,Cruise=SIRIAD16; latitude=41.5225; longitude=18.0712; distance_from_E2M3A=At E2M3A
+4/6/2016,PSAL,38.7873,Dmnless,SIRIAD16,Cruise=SIRIAD16; latitude=41.5225; longitude=18.0712; distance_from_E2M3A=At E2M3A
+3/22/2017,TEMP,14.1526,degC,TRASF TO MESSINA,Cruise=TRASF TO MESSINA; latitude=41.52296; longitude=18.08462; distance_from_E2M3A=At E2M3A
+3/22/2017,PSAL,38.8193,Dmnless,TRASF TO MESSINA,Cruise=TRASF TO MESSINA; latitude=41.52296; longitude=18.08462; distance_from_E2M3A=At E2M3A
+11/19/2006,TEMP,13.7627,degC,Vector AM1,Cruise=Vector AM1; latitude=41.83545; longitude=17.74458; distance_from_E2M3A=0.477 km
+11/19/2006,PSAL,38.7674,Dmnless,Vector AM1,Cruise=Vector AM1; latitude=41.83545; longitude=17.74458; distance_from_E2M3A=0.477 km
+2/22/2017,TEMP,13.753,degC,Vector AM2,Cruise=Vector AM2; latitude=42.8292; longitude=18.7435; distance_from_E2M3A=0.042 km
+2/22/2017,PSAL,38.77,Dmnless,Vector AM2,Cruise=Vector AM2; latitude=42.8292; longitude=18.7435; distance_from_E2M3A=0.042 km
+4/15/2017,TEMP,13.7843,degC,Vector AM3,Cruise=Vector AM3; latitude=41.838; longitude=17.7468; distance_from_E2M3A=0.545 km
+4/15/2017,PSAL,38.7732,Dmnless,Vector AM3,Cruise=Vector AM3; latitude=41.838; longitude=17.7468; distance_from_E2M3A=0.545 km
+9/15/2007,TEMP,13.8741,degC,Vector AM4,Cruise=Vector AM4; latitude=41.834; longitude=17.75033; distance_from_E2M3A=0.06 km
+9/15/2007,PSAL,38.7779,Dmnless,Vector AM4,Cruise=Vector AM4; latitude=41.834; longitude=17.75033; distance_from_E2M3A=0.06 km
+5/21/2025,TEMP,14.6952,degC,Gaia-Blue-May2025,Cruise=Gaia-Blue-May2025; latitude=41.53; longitude=18.07; distance_from_E2M3A=At E2M3A
+5/21/2025,PSAL,38.9221,Dmnless,Gaia-Blue-May2025,Cruise=Gaia-Blue-May2025; latitude=41.53; longitude=18.07; distance_from_E2M3A=At E2M3A
+9/8/2025,TEMP,14.5868,degC,EMSO-SA25,Cruise=EMSO-SA25; latitude=41.52; longitude=18.08; distance_from_E2M3A=At E2M3A
+9/8/2025,PSAL,38.9303,Dmnless,EMSO-SA25,Cruise=EMSO-SA25; latitude=41.52; longitude=18.08; distance_from_E2M3A=At E2M3A
+9/8/2025,PSAL,38.922,Dmnless,EMSO-SA25,Cruise=EMSO-SA25; latitude=41.52; longitude=18.08; distance_from_E2M3A=At E2M3A
+9/9/2025,TEMP,14.3742,degC,EMSO-SA25,Cruise=EMSO-SA25; latitude=41.51644; longitude=18.13578; distance_from_E2M3A=At E2M3A
+9/9/2025,PSAL,38.8618,Dmnless,EMSO-SA25,Cruise=EMSO-SA25; latitude=41.51644; longitude=18.13578; distance_from_E2M3A=At E2M3A
+9/9/2025,PSAL,38.8537,Dmnless,EMSO-SA25,Cruise=EMSO-SA25; latitude=41.51644; longitude=18.13578; distance_from_E2M3A=At E2M3A
+11/9/2026,TEMP,14.6284,degC,EMSO-SA26,Cruise=EMSO-SA26; latitude=41.51644; longitude=18.13578; distance_from_E2M3A=At E2M3A
+11/9/2026,PSAL,38.9173,Dmnless,EMSO-SA26,Cruise=EMSO-SA26; latitude=41.51644; longitude=18.13578; distance_from_E2M3A=At E2M3A
+3/23/2013,DOXY,4.961,ml/l,Medges,Cruise=Medges
+11/24/2013,DOXY,4.895,ml/l,Matis_24/11,Cruise=Matis_24/11
+11/25/2013,DOXY,5.073,ml/l,Matis_25/11,Cruise=Matis_25/11
+10/20/2014,DOXY,4.644,ml/l,Adrex_2014,Cruise=Adrex_2014
+7/29/2017,DOXY,5.013,ml/l,Fix03-RIT07,Cruise=Fix03-RIT07
+10/8/2018,DOXY,5.138,ml/l,Fix03-RIT08,Cruise=Fix03-RIT08
+10/19/2019,DOXY,5.096,ml/l,Fix03-RIT09,Cruise=Fix03-RIT09
+10/31/2024,DOXY,4.832180202,ml/l,EMSOSA_24_31/10_Sample_1,Cruise=EMSOSA_24_31/10_Sample_1
+10/31/2024,DOXY,4.835091019,ml/l,EMSOSA_24_31/10_Sample_2,Cruise=EMSOSA_24_31/10_Sample_2
+11/4/2024,DOXY,4.787846219,ml/l,EMSOSA_24_04/11_Sample_1,Cruise=EMSOSA_24_04/11_Sample_1
+11/4/2024,DOXY,4.789413582,ml/l,EMSOSA_24_04/11_Sample_2,Cruise=EMSOSA_24_04/11_Sample_2
+11/4/2024,DOXY,4.794787398,ml/l,EMSOSA_24_04/11_Sample_3,Cruise=EMSOSA_24_04/11_Sample_3
+9/8/2025,DOXY,4.759596206,ml/l,EMSO SA25 sample 1,Cruise=EMSO SA25 sample 1
+9/8/2025,DOXY,4.764707594,ml/l,EMSO SA25 sample 2,Cruise=EMSO SA25 sample 2

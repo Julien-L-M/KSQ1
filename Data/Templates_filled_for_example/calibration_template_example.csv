@@ -1,0 +1,2 @@
+variable,start_time,end_time,offset,drift_per_day,units,source,comment
+PSAL,21-10-2017,21-10-2018,0.1,0.001,Dmnless,-,-
