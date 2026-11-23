@@ -146,7 +146,6 @@ def variables_extraction(file, logger, row_mask=None):
             )
     return Dict_DOx, Dict_Temp, Dict_Cnd, Dict_Sal
 
-
 def consolidate_time_axis(Time, dictionaries):
     """Keep water rows and merge only identical finite values at each timestamp."""
     times = pd.DatetimeIndex(pd.to_datetime(Time))
@@ -177,6 +176,23 @@ def consolidate_time_axis(Time, dictionaries):
                     )
                 return values[0] if len(values) else np.nan
 
+            print("\n========== CONSOLIDATION DEBUG ==========")
+            print("Variable:", name)
+            print("Selected type:", type(selected))
+            print("Number of rows:", len(selected))
+            print("Index names:", selected.index.names)
+            print("Index levels:", selected.index.nlevels)
+            print("Duplicate indexes:", selected.index.duplicated().sum())
+
+            for timestamp, group in selected.groupby(level=0, sort=True):
+                values = group.dropna().unique()
+                if len(values) > 1:
+                    raise ValueError(f"Conflicting {name} values at timestamp {timestamp}\n"
+                        f"Values:, {values}\n"
+                        f"Observations: {group}\n"
+                                     f"The source dataset contains multiple different values for the same timestamp. Check the original ERDDAP records, sensor IDs and sampling configuration.")
+            print("=========================================")
+
             consolidated = selected.groupby(level=0, sort=True).agg(one_value)
             consolidated.name = name
             consolidated.attrs = dict(series.attrs)
@@ -184,6 +200,112 @@ def consolidate_time_axis(Time, dictionaries):
             dictionary[name].attrs = dict(consolidated.attrs)
 
     return pd.DatetimeIndex(selected_times.unique()).sort_values()
+
+
+def remove_duplicate_qc9(Time, dictionaries, file, logger, row_mask=None):
+    """
+    Resolve issue concerning duplicate QC=1 / QC=9 conflicts independently for each parameter.
+    Discarded measurements are replaced with NaN rather than deleting entire rows.
+    """
+
+    Time = pd.DatetimeIndex(Time)
+    n = len(Time)
+
+### Extract depth
+
+    depth_name = next((name for name in ("DEPTH", "depth", "DEPH") if name in file.variables), None)
+
+    if depth_name is not None:
+        depth = np.asarray(file.variables[depth_name][:])
+    else:
+        depth = np.zeros(len(file.variables["time"]))
+
+    if row_mask is not None:
+        depth = depth[row_mask]
+
+    if len(depth) != n:
+        raise ValueError(f"Time/depth length mismatch: "f"Time={n}, depth={len(depth)}")
+
+    groups = pd.DataFrame({"time": Time,"depth": depth}).groupby(["time", "depth"],sort=False,dropna=False).groups
+
+    total_discarded = 0
+
+###Prccessing
+    for dictionary in dictionaries:
+        qc_names = [ name for name in dictionary if name.endswith("_QC")]
+        for qc_name in qc_names:
+            variable_name = qc_name[:-3]
+            if variable_name not in dictionary:
+                continue
+            qc = np.asarray(dictionary[qc_name], dtype=float)
+            values = np.asarray(dictionary[variable_name], dtype=float).copy()
+
+            if len(qc) != n or len(values) != n:
+                raise ValueError(f"Length mismatch for {variable_name}: "f"Time={n}, values={len(values)}, QC={len(qc)}")
+
+            keep = np.ones(n, dtype=bool)
+            discarded = []
+            for key, positions in groups.items():
+                positions = np.asarray(list(positions))
+                if len(positions) < 2:
+                    continue
+                group_qc = qc[positions]
+                has_qc1 = np.any(group_qc == 1)
+                has_qc9 = np.any(group_qc == 9)
+                if has_qc1 and has_qc9:
+                    # Discard only QC=9 observations
+                    bad_positions = positions[group_qc == 9]
+                    keep[bad_positions] = False
+                    discarded.extend(bad_positions.tolist())
+            values[~keep] = np.nan
+            qc = qc.copy()
+            qc[~keep] = np.nan
+            # Preserve original attributes
+            value_attrs = dict(dictionary[variable_name].attrs)
+            qc_attrs = dict(dictionary[qc_name].attrs)
+
+            dictionary[variable_name] = pd.Series( values,name=variable_name)
+            dictionary[qc_name] = pd.Series(qc,name=qc_name)
+
+            dictionary[variable_name].attrs = value_attrs
+            dictionary[qc_name].attrs = qc_attrs
+
+            # Report
+            count = len(discarded)
+            total_discarded += count
+
+            if count:
+                percentage = 100 * count / n if n else 0
+                message = ("{0}: discarded {1} QC=9 observations ({2:.2f}%) because a QC=1 duplicate existed at the same timestamp and depth.".format(variable_name,count,percentage))
+                print(message)
+                logger.warning(message)
+
+### Report
+    message = ("\n====================================================\n"
+        "DUPLICATE QC CLEANING REPORT\n"
+        "====================================================\n"
+        f"Original observations: {n}\n"
+        f"Total discarded parameter measurements: "
+        f"{total_discarded}\n"
+        "QC=1 measurements were preferred over QC=9.\n"
+        "Cleaning was performed independently for each parameter.\n"
+        "The common time axis and row alignment were preserved.\n"
+        "====================================================")
+    print(message)
+    logger.info(message)
+    return Time
+
+
+def inspect_oxygen(Dict_DOx, label):
+    print("\n========== {} ==========".format(label))
+    for name, series in Dict_DOx.items():
+        values = np.asarray(series)
+        if name.endswith("_QC"):
+            print("{}:".format(name),pd.Series(values).value_counts(dropna=False).to_dict())
+        else:
+            print("{}:".format(name),"Total =", len(values),"| Finite =", np.isfinite(pd.to_numeric(pd.Series(values), errors="coerce")).sum())
+    print("==============================")
+
 
 def Basic_stats(Var, logger):
     Mean = np.nanmean(Var)
