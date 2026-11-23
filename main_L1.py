@@ -25,7 +25,7 @@ logger = logging.getLogger()
 
 
 #Functions import
-from QC_L1_functions import ERDDAP_download, variables_extraction, sensor_ids_from_nc, consolidate_time_axis,Basic_stats,Gross_Range_test,Spike_test,Rate_of_Change_test,Flat_Line_test,Outlier_test,Final_Figure,QC_L1_netcdf
+from QC_L1_functions import ERDDAP_download, variables_extraction, sensor_ids_from_nc, consolidate_time_axis,Basic_stats,Gross_Range_test,Spike_test,Rate_of_Change_test,Flat_Line_test,Outlier_test,Final_Figure,QC_L1_netcdf,remove_duplicate_qc9,inspect_oxygen
 
 #Settings
 GROSS_RANGE_LIMITS = {
@@ -143,9 +143,12 @@ if __name__ == '__main__':
         Dict_DOx, Dict_Temp, Dict_Cnd, Dict_Sal=variables_extraction(
             ERRDAP_file, logger, row_mask=row_mask
         )
-        Time = consolidate_time_axis(
-            Time, [Dict_DOx, Dict_Temp, Dict_Cnd, Dict_Sal]
-        )
+
+        dictionaries = [Dict_DOx,Dict_Temp,Dict_Cnd,Dict_Sal]
+        inspect_oxygen(Dict_DOx, "BEFORE DUPLICATE CLEANING")
+        Time = remove_duplicate_qc9(Time,dictionaries,ERRDAP_file,logger,row_mask=row_mask)
+        inspect_oxygen(Dict_DOx, "AFTER DUPLICATE CLEANING")
+        Time = consolidate_time_axis(Time,dictionaries)
 
         ###Basic statistics###
         for Var in Dict_DOx:
