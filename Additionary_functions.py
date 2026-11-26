@@ -466,21 +466,22 @@ def assign_deployments(data, deployment_history):
     return deployment_ids
 
 def worsen_qc(qc, failed, action, values):
-    """Apply an automatic failure without treating QC codes as ordered numbers."""
-
     if action == "no_update":
         return qc.copy()
-    if action not in {"suspect", "bad"}:
-        raise ValueError("qc_on_fail must be 'no_update', 'suspect' or 'bad'")
+    if action not in {"probably_good", "suspect", "bad"}:
+        raise ValueError("qc_on_fail must be 'no_update', 'probably_good', 'suspect' or 'bad'")
 
     result = qc.copy()
-    eligible = failed & np.isfinite(values) & (result != QC_FLAGS["missing"])
-    target = QC_FLAGS[action]
-    if action == "suspect":
-        eligible &= result != QC_FLAGS["bad"]
+    eligible = (failed& np.isfinite(values)& (result != QC_FLAGS["missing"]))
 
+    target = QC_FLAGS[action]
+    if action == "probably_good":
+        eligible &= result == QC_FLAGS["good"]
+    elif action == "suspect":
+        eligible &= result != QC_FLAGS["bad"]
     result[eligible] = target
     result[~np.isfinite(values)] = QC_FLAGS["missing"]
+
     return result
 
 def check_array(values):
