@@ -17,10 +17,10 @@ The automatic L2 workflow is primarily diagnostic: it identifies and documents p
 
 - `main_L1.py`: sequential L1 workflow and its main settings.
 - `QC_L1_functions.py`: L1 tests, figure and NetCDF helpers.
-- `main_L2_V2.py`: sequential L2 workflow.
+- `main_L2.py`: sequential L2 workflow.
 - `L2_config.py`: user-filled configuration for L2 checks, thresholds, input files and output settings.
 - `Additionary_functions.py`: supporting functions used by the L2 workflow, including deployment handling, reference matching, climatology access, practical-salinity derivation and output helpers.
-- `L2_plots_v2.py`: L2 overview plotting only.
+- `L2_plots.py`: L2 overview and drift plotting.
 - `L2 Scientific quality control template.docx`: scientific review template retained from master; it can guide expert decisions but is not read by the Python workflow.
 - `Data/`: local raw data while working; NetCDF contents are ignored by Git.
 - `Data_L1/`: L1 NetCDF inputs to L2; NetCDF contents are ignored by Git.
@@ -114,7 +114,7 @@ It contains the supported seawater variables and their source QC flags, the fina
 
 The analysis is performed deployment by deployment when deployment information is available. This avoids mixing reference comparisons or drift estimates from different instrument deployments.
 
-For each supported variable, [main_L2_V2.py](main_L2_V2.py) performs these steps in order:
+For each supported variable, [main_L2.py](main_L2.py) performs these steps in order:
 
 1. Load the L1 NetCDF and copy it in memory.
 2. Initialise the L2 values from L1 and `QC_L2` from `QC_L1`.
@@ -141,13 +141,13 @@ A disabled check and a check without usable evidence are recorded as `not_evalua
 6. Validate everything without writing outputs:
 
 ```powershell
-python main_L2_V2.py --input Data_L1/your_dataset_L1_QC.nc --validate-only
+python main_L2.py --input Data_L1/your_dataset_L1_QC.nc --validate-only
 ```
 
 7. Read the printed summary. When it is correct, create the product:
 
 ```powershell
-python main_L2_V2.py --input Data_L1/your_dataset_L1_QC.nc
+python main_L2.py --input Data_L1/your_dataset_L1_QC.nc
 ```
 
 8. Inspect every figure in `Figures_L2/` and the dataset summary in `Logs/` before using the NetCDF in `Data_L2/`.
