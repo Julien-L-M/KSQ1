@@ -1,0 +1,40 @@
+time,variable,value,units,source,comment
+2024-01-04 00:00:00,TEMP,13.78674180820454,degC,Synthetic reference,Clean signal plus independent measurement noise
+2024-01-13 00:00:00,TEMP,13.80878451510831,degC,Synthetic reference,Clean signal plus independent measurement noise
+2024-01-24 00:00:00,TEMP,13.788800832297609,degC,Synthetic reference,Clean signal plus independent measurement noise
+2024-02-04 00:00:00,TEMP,13.799106375679939,degC,Synthetic reference,Clean signal plus independent measurement noise
+2024-02-15 00:00:00,TEMP,13.83692123514675,degC,Synthetic reference,Clean signal plus independent measurement noise
+2024-02-25 00:00:00,TEMP,13.750440163203233,degC,Synthetic reference,Clean signal plus independent measurement noise
+2024-01-04 00:00:00,PSAL,38.604581741406996,1,Synthetic reference,Clean signal plus independent measurement noise
+2024-01-13 00:00:00,PSAL,38.57851967928925,1,Synthetic reference,Clean signal plus independent measurement noise
+2024-01-24 00:00:00,PSAL,38.56285085052576,1,Synthetic reference,Clean signal plus independent measurement noise
+2024-02-04 00:00:00,PSAL,38.600138495799285,1,Synthetic reference,Clean signal plus independent measurement noise
+2024-02-15 00:00:00,PSAL,38.60846245887936,1,Synthetic reference,Clean signal plus independent measurement noise
+2024-02-25 00:00:00,PSAL,38.58576531609006,1,Synthetic reference,Clean signal plus independent measurement noise
+2024-01-01 00:00:00,DOX,230.0876658205689,umol/kg,Synthetic reference,Clean oxygen signal plus independent measurement noise
+2024-01-01 06:00:00,DOX,230.18183021231434,umol/kg,Synthetic reference,Clean oxygen signal plus independent measurement noise
+2024-01-02 00:00:00,DOX,229.94887463068693,umol/kg,Synthetic reference,Clean oxygen signal plus independent measurement noise
+2024-01-04 00:00:00,DOX,229.78446907591137,umol/kg,Synthetic reference,Clean oxygen signal plus independent measurement noise
+2024-01-13 00:00:00,DOX,229.6284286051079,umol/kg,Synthetic reference,Clean oxygen signal plus independent measurement noise
+2024-02-04 00:00:00,DOX,230.22698561266432,umol/kg,Synthetic reference,Clean oxygen signal plus independent measurement noise
+2024-02-25 00:00:00,DOX,230.0342156124188,umol/kg,Synthetic reference,Clean oxygen signal plus independent measurement noise
+2024-03-07 00:00:00,TEMP,14.009835938784171,degC,Synthetic reference,Clean signal plus independent measurement noise
+2024-03-16 00:00:00,TEMP,13.978367814354003,degC,Synthetic reference,Clean signal plus independent measurement noise
+2024-03-27 00:00:00,TEMP,13.227349862916313,degC,Synthetic reference,Clean signal plus independent measurement noise
+2024-04-07 00:00:00,TEMP,13.984148932946225,degC,Synthetic reference,Clean signal plus independent measurement noise
+2024-04-18 00:00:00,TEMP,14.083645225516745,degC,Synthetic reference,Clean signal plus independent measurement noise
+2024-04-28 00:00:00,TEMP,14.010572436217394,degC,Synthetic reference,Clean signal plus independent measurement noise
+2024-04-13 00:00:00,TEMP,13.988643144308348,degC,Synthetic reference,Clean signal plus independent measurement noise
+2024-03-07 00:00:00,PSAL,38.59484036332398,1,Synthetic reference,Clean signal plus independent measurement noise
+2024-03-16 00:00:00,PSAL,38.601741905208115,1,Synthetic reference,Clean signal plus independent measurement noise
+2024-03-27 00:00:00,PSAL,38.604868947283116,1,Synthetic reference,Clean signal plus independent measurement noise
+2024-04-07 00:00:00,PSAL,38.60335752713266,1,Synthetic reference,Clean signal plus independent measurement noise
+2024-04-18 00:00:00,PSAL,38.602289339472975,1,Synthetic reference,Clean signal plus independent measurement noise
+2024-04-28 00:00:00,PSAL,38.604952556438214,1,Synthetic reference,Clean signal plus independent measurement noise
+2024-03-04 00:00:00,DOX,230.07441952707322,umol/kg,Synthetic reference,Clean oxygen signal plus independent measurement noise
+2024-03-04 06:00:00,DOX,229.86621586693104,umol/kg,Synthetic reference,Clean oxygen signal plus independent measurement noise
+2024-03-05 00:00:00,DOX,230.28167141096654,umol/kg,Synthetic reference,Clean oxygen signal plus independent measurement noise
+2024-03-07 00:00:00,DOX,230.23931464114722,umol/kg,Synthetic reference,Clean oxygen signal plus independent measurement noise
+2024-03-16 00:00:00,DOX,229.92936102185766,umol/kg,Synthetic reference,Clean oxygen signal plus independent measurement noise
+2024-04-07 00:00:00,DOX,229.86337323835104,umol/kg,Synthetic reference,Clean oxygen signal plus independent measurement noise
+2024-04-28 00:00:00,DOX,229.93711999928115,umol/kg,Synthetic reference,Clean oxygen signal plus independent measurement noise

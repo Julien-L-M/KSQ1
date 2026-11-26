@@ -13,9 +13,9 @@ import pandas as pd
 import xarray as xr
 from scipy.optimize import curve_fit
 
-from L2_config import (CHECK_FLAGS,QC_FLAGS,SUMMARY_DIR,L1_FILE,OPERATOR,CALIBRATION_FILE,DEPLOYMENT_HISTORY_FILE,MANUAL_DECISIONS_FILE,L2_CHECKS,max_depth_difference,SUMMARY_COLUMNS,DETAIL_COLUMNS,CORRECTION_RELEVANCE,FIGURE_DIR)
+from L2_config import (CHECK_FLAGS,SUMMARY_DIR,L1_FILE,OPERATOR,CALIBRATION_FILE,DEPLOYMENT_HISTORY_FILE,L2_CHECKS,max_depth_difference,SUMMARY_COLUMNS,DETAIL_COLUMNS,CORRECTION_RELEVANCE,FIGURE_DIR)
 from L2_plots import create_drift_plots,create_overview_plots
-from Additionary_functions import load_deployment_history,load_climatology_file,load_optional_csv,validate_time_series,matching_rows,normalise_optional_time,detect_parameter,climatology_data_depth,climatology_at_depth_and_month,assign_deployments,csv_units_match,check_array,dataset_period,period_mask,worsen_qc,reference_table,summary_row,read_l1_qc,matched_reference_rows,add_l2_variables,save_outputs,derive_psal_from_conductivity,data_variables
+from Additionary_functions import load_deployment_history,load_climatology_file,load_optional_csv,validate_time_series,matching_rows,normalise_optional_time,detect_parameter,climatology_data_depth,climatology_at_depth_and_month,assign_deployments,csv_units_match,check_array,dataset_period,worsen_qc,reference_table,summary_row,read_l1_qc,matched_reference_rows,add_l2_variables,save_outputs,derive_psal_from_conductivity,data_variables
 from variable_naming import is_valid_variable_name
 
 ### AUTOMATIC SCIENTIFIC CHECKS ###
@@ -400,7 +400,9 @@ def report_near_reference_comparisons(variable,parameter,data,values,config,depl
         return report
 
     times = validate_time_series(data)
-    reference_times = pd.DatetimeIndex(pd.to_datetime(rows["time"],format="mixed",errors="coerce"))
+    reference_times = pd.DatetimeIndex(
+        pd.to_datetime(rows["time"], format="mixed", utc=True, errors="coerce")
+    ).tz_localize(None).as_unit("ns")
     reference_values = rows["value"].to_numpy(float)
 
     units = str(data.attrs.get("units", ""))
@@ -643,7 +645,8 @@ def build_correction_recommendations(details,thresholds):
     Build a compact usable summary from the detailed diagnostic table which constiture recommendations for corrections.
     """
 
-    columns = ["variable","deployment_id","evidence_type","n_comparisons","mean_difference","median_difference","max_abs_difference","recommended_offset","acceptance_threshold","recommendation","comment"]
+    columns = ["variable","deployment_id","evidence_type","n_comparisons","mean_difference","median_difference","max_abs_difference","recommended_offset",
+               "drift_per_day","drift_duration_days","estimated_total_drift","acceptance_threshold","recommendation","comment"]
     if details is None or len(details) == 0:
         return pd.DataFrame(columns=columns)
 
@@ -734,69 +737,9 @@ def build_correction_recommendations(details,thresholds):
                                 "comment": ("Calibration metadata available; offset={0}; drift_per_day={1}. Review before numerical application.".format(offset,drift))})
     return pd.DataFrame(recommendations,columns=columns)
 
-### MANUAL DECISIONS ###
-# def apply_manual_decisions(variable, parameter, data, values, qc, table, source):
-#     corrected = values.copy()
-#     corrected_qc = qc.copy()
-#     total_correction = np.zeros(values.shape, dtype=float)
-#     rows = matching_rows(table, variable, parameter)
-#     times = validate_time_series(data)
-#     if rows is None or rows.empty:
-#         start, end = dataset_period(times)
-#         return corrected, corrected_qc, total_correction, [summary_row(
-#             variable, "expert_manual_decision", "not_evaluated", source=source or "",
-#             period_start=start, period_end=end,
-#             comment="No expert/manual decision supplied for this variable.",
-#         )]
-#     events = []
-#     for row_number, row in rows.iterrows():
-#         action = str(row["action"]).strip().lower()
-#         selected = period_mask(data, row.get("start_time"), row.get("end_time"))
-#         before_values, before_qc = corrected.copy(), corrected_qc.copy()
-#         if action in {"suspect", "bad"}:
-#             corrected_qc = worsen_qc(corrected_qc, selected, action, corrected)
-#         elif action == "good":
-#             corrected_qc[selected & np.isfinite(corrected)] = QC_FLAGS["good"]
-#         elif action == "offset":
-#             if "value" not in row.index or pd.isna(row["value"]):
-#                 raise ValueError(f"Manual row {row_number + 2}: offset needs value")
-#             csv_units_match(row, data, "manual correction")
-#             corrected[selected & np.isfinite(corrected)] += float(row["value"])
-#         elif action == "linear_drift":
-#             needed = {"value_start", "value_end"}
-#             if not needed.issubset(row.index) or pd.isna(row["value_start"]) or pd.isna(row["value_end"]):
-#                 raise ValueError(
-#                     f"Manual row {row_number + 2}: linear_drift needs value_start and value_end"
-#                 )
-#             csv_units_match(row, data, "manual correction")
-#             start_value, end_value = float(row["value_start"]), float(row["value_end"])
-#             idx = np.flatnonzero(selected)
-#             elapsed = (times[idx] - times[idx[0]]).total_seconds().to_numpy(float)
-#             fraction = np.zeros(len(idx)) if elapsed[-1] == 0 else elapsed / elapsed[-1]
-#             additions = start_value + fraction * (end_value - start_value)
-#             finite = np.isfinite(corrected[idx])
-#             corrected[idx[finite]] += additions[finite]
-#         else:
-#             raise ValueError(
-#                 f"Manual row {row_number + 2}: action must be good, suspect, bad, offset or linear_drift"
-#             )
-#         corrected_qc[~np.isfinite(corrected)] = QC_FLAGS["missing"]
-#         value_changed = selected & ~np.isclose(before_values, corrected, equal_nan=True, rtol=0, atol=0)
-#         qc_changed = selected & (before_qc != corrected_qc)
-#         total_correction += np.where(value_changed, corrected - before_values, 0.0)
-#         events.append(summary_row(
-#             variable, f"expert_{action}", "applied", n_evaluated=selected.sum(),
-#             n_failed=qc_changed.sum() if action in {"suspect", "bad"} else 0,
-#             n_corrected=value_changed.sum(), details=f"qc_changed={int(qc_changed.sum())}",
-#             source=row.get("source", source or ""),
-#             period_start=times[selected].min().isoformat(),
-#             period_end=times[selected].max().isoformat(), comment=row.get("comment", ""),
-#         ))
-#     return corrected, corrected_qc, total_correction, events
-
 ###MAIN L2 WORKFLOW###
 
-def run_l2_qc(l1_file, checks=None, calibration_file=None,manual_decisions_file=None, operator=""):
+def run_l2_qc(l1_file, checks=None, calibration_file=None, operator=""):
     checks = L2_CHECKS if checks is None else checks
 
 ### Deployment history ###
@@ -812,7 +755,6 @@ def run_l2_qc(l1_file, checks=None, calibration_file=None,manual_decisions_file=
     summary = [] ; details = [] ; climatology_summary = []
 
     calibration = load_optional_csv(calibration_file,"Calibration file",{"variable","start_time","end_time","offset","drift_per_day"})
-    manual = load_optional_csv(manual_decisions_file, "Manual decisions file",{"variable", "start_time", "end_time", "action"})
 
     variables = data_variables(ds_l1)
     if not variables:
@@ -910,7 +852,7 @@ def run_l2_qc(l1_file, checks=None, calibration_file=None,manual_decisions_file=
     now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
     previous_history = str(ds_l2.attrs.get("history", "")).strip()
     history_line = f"{now} EMSO L2 scientific QC by {operator or 'operator not recorded'}"
-    ds_l2.attrs.update({"processing_level": "L2", "L2_source_file": str(l1_file),"L2_qc_date": now, "L2_operator": operator,"L2_calibration_file": str(calibration_file or "not supplied"),"L2_manual_decisions_file": str(manual_decisions_file or "not supplied"),"history": f"{previous_history}\n{history_line}".strip(),})
+    ds_l2.attrs.update({"processing_level": "L2", "L2_source_file": str(l1_file),"L2_qc_date": now, "L2_operator": operator,"L2_calibration_file": str(calibration_file or "not supplied"),"history": f"{previous_history}\n{history_line}".strip(),})
 
     summary_df = pd.DataFrame(summary,columns=SUMMARY_COLUMNS)
     details_df = pd.DataFrame(details,columns=DETAIL_COLUMNS)
@@ -930,7 +872,7 @@ def main(argv=None):
     if not l1_file.is_file():
         raise FileNotFoundError("L1 file not found: {}".format(l1_file))
 
-    ds_l2, summary, details, climatology_summary = run_l2_qc(l1_file,checks=L2_CHECKS,calibration_file=CALIBRATION_FILE,manual_decisions_file=MANUAL_DECISIONS_FILE,operator=OPERATOR)
+    ds_l2, summary, details, climatology_summary = run_l2_qc(l1_file,checks=L2_CHECKS,calibration_file=CALIBRATION_FILE,operator=OPERATOR)
     print("\nL2 QC SUMMARY")
     print("~~~~~~~~~~~~~~~")
     print(summary.to_string(index=False))

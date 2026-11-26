@@ -24,6 +24,71 @@ def _series_from_nc_variable(var, name, row_mask=None):
     return series
 
 
+def numeric_values_for_time(
+    variable, time_count, label, time_dimensions=("time",)
+):
+    values = variable[:]
+    if hasattr(values, "filled"):
+        values = values.astype(float).filled(np.nan)
+    values = np.asarray(values, dtype=float)
+    if values.ndim == 0:
+        return np.full(time_count, values.item(), dtype=float)
+    dimensions = tuple(variable.dimensions)
+    if (
+        values.ndim != 1
+        or dimensions != tuple(time_dimensions)
+        or len(values) != time_count
+    ):
+        raise ValueError(
+            "{} must be a scalar or a one-dimensional variable indexed like time"
+            .format(label)
+        )
+    return values
+
+
+def extract_l1_metadata(file, time_count, row_mask=None, depth_name=None):
+    metadata_names = [
+        ("PRES", "pressure"),
+        ("latitude", "LATITUDE", "lat", "LAT"),
+        ("longitude", "LONGITUDE", "lon", "LON"),
+    ]
+    if depth_name is not None:
+        metadata_names.insert(0, (depth_name,))
+    else:
+        metadata_names.insert(0, ("DEPTH", "depth", "DEPH"))
+
+    metadata = {}
+    seen = set()
+    for names in metadata_names:
+        name = next((candidate for candidate in names if candidate in file.variables), None)
+        if name is None or name in seen:
+            continue
+        seen.add(name)
+        variable = file.variables[name]
+        values = numeric_values_for_time(
+            variable, time_count, name, file.variables["time"].dimensions
+        )
+        attrs = dict(variable.__dict__)
+        if variable.ndim == 0:
+            metadata[name] = (float(values[0]) if time_count else np.nan, attrs)
+        else:
+            if row_mask is not None:
+                values = values[row_mask]
+            series = pd.Series(values, name=name)
+            metadata[name] = (series, attrs)
+    return metadata
+
+
+def _format_test_count(label, count, denominator):
+    percentage = 100.0 * count / denominator if denominator else 0.0
+    percentage_text = (
+        "{:.2f}".format(percentage)
+        if 0 < percentage < 0.1
+        else "{:.1f}".format(percentage)
+    )
+    return "{}: {} ({}%)".format(label, count, percentage_text)
+
+
 def sensor_ids_from_nc(file):
     if "sensor_id" not in file.variables:
         raise ValueError("The NetCDF file has no sensor_id variable")
@@ -45,8 +110,9 @@ def ERDDAP_download(ERDDAP_url,file_name, logger):
     print(response)
     logger.info(response)
 
-    Path('Data').mkdir(exist_ok=True)
-    output_path = Path("Data/{}.nc".format(file_name))
+    input_dir = Path("data/input")
+    input_dir.mkdir(parents=True, exist_ok=True)
+    output_path = input_dir / "{}.nc".format(file_name)
 
     with open(output_path, "wb") as f:
         f.write(response.content)
@@ -146,7 +212,7 @@ def variables_extraction(file, logger, row_mask=None):
             )
     return Dict_DOx, Dict_Temp, Dict_Cnd, Dict_Sal
 
-def consolidate_time_axis(Time, dictionaries):
+def consolidate_time_axis(Time, dictionaries, metadata=None):
     """Keep water rows and merge only identical finite values at each timestamp."""
     times = pd.DatetimeIndex(pd.to_datetime(Time))
     data_series = [
@@ -199,10 +265,31 @@ def consolidate_time_axis(Time, dictionaries):
             dictionary[name] = consolidated.reset_index(drop=True)
             dictionary[name].attrs = dict(consolidated.attrs)
 
+    for name, (series, attrs) in (metadata or {}).items():
+        if not isinstance(series, pd.Series):
+            continue
+        selected = pd.Series(np.asarray(series)[relevant], index=selected_times)
+
+        def one_metadata_value(group):
+            values = pd.unique(group.dropna())
+            if len(values) > 1:
+                raise ValueError(
+                    "Conflicting {} metadata at timestamp {} while combining "
+                    "duplicate observations; select one sensor or check the source file."
+                    .format(name, group.name)
+                )
+            return values[0] if len(values) else np.nan
+
+        consolidated = selected.groupby(level=0, sort=True).agg(one_metadata_value)
+        consolidated.name = name
+        metadata[name] = (consolidated.reset_index(drop=True), attrs)
+
     return pd.DatetimeIndex(selected_times.unique()).sort_values()
 
 
-def remove_duplicate_qc9(Time, dictionaries, file, logger, row_mask=None):
+def remove_duplicate_qc9(
+    Time, dictionaries, file, logger, row_mask=None, depth_name=None
+):
     """
     Resolve issue concerning duplicate QC=1 / QC=9 conflicts independently for each parameter.
     Discarded measurements are replaced with NaN rather than deleting entire rows.
@@ -213,17 +300,24 @@ def remove_duplicate_qc9(Time, dictionaries, file, logger, row_mask=None):
 
 ### Extract depth
 
-    depth_name = next((name for name in ("DEPTH", "depth", "DEPH") if name in file.variables), None)
+    if depth_name is None:
+        depth_name = next(
+            (name for name in ("DEPTH", "depth", "DEPH") if name in file.variables),
+            None,
+        )
 
     if depth_name is not None:
-        depth = np.asarray(file.variables[depth_name][:])
+        depth = numeric_values_for_time(
+            file.variables[depth_name], len(file.variables["time"]), depth_name,
+            file.variables["time"].dimensions,
+        )
     else:
         depth = np.zeros(len(file.variables["time"]))
 
     if row_mask is not None:
         depth = depth[row_mask]
 
-    if len(depth) != n:
+    if depth.size != n:
         raise ValueError(f"Time/depth length mismatch: "f"Time={n}, depth={len(depth)}")
 
     groups = pd.DataFrame({"time": Time,"depth": depth}).groupby(["time", "depth"],sort=False,dropna=False).groups
@@ -450,6 +544,10 @@ def Outlier_test(Time, Var, Var_QC, Type, config, logger):
     return result, pd.Series(df.Check.values, index=Var.index)
 
 def Final_Figure(file_name,Time,Var,Check_GR,Check_SP,Check_ROC,Check_FL,Check_OU,Type, logger, output_path=None):
+    variable_name = getattr(Var, "name", None) or Type
+    units = getattr(Var, "attrs", {}).get("units", "")
+    y_label = "{} ({})".format(variable_name, units) if units else variable_name
+
     df_non_nan = pd.DataFrame({
         'Time': np.asarray(Time),
         'Var': np.asarray(Var),
@@ -488,11 +586,11 @@ def Final_Figure(file_name,Time,Var,Check_GR,Check_SP,Check_ROC,Check_FL,Check_O
     Var_OU_check = df_non_nan.Var[df_non_nan.Check_OU]
 
     nb_changes = ["Initial data: {}".format(len(df_non_nan)),
-        "Gross range: {}".format(np.sum(Check_GR)),
-        "Spike: {}".format(np.sum(Check_SP)),
-        "ROC: {}".format(np.sum(Check_ROC)),
-        "Flat line: {}".format(np.sum(Check_FL)),
-        "Outlier: {}".format(np.sum(Check_OU))]
+        _format_test_count("Gross range", int(np.count_nonzero(df_non_nan.Check_GR)), len(df_non_nan)),
+        _format_test_count("Spike", int(np.count_nonzero(df_non_nan.Check_SP)), len(df_non_nan)),
+        _format_test_count("ROC", int(np.count_nonzero(df_non_nan.Check_ROC)), len(df_non_nan)),
+        _format_test_count("Flat line", int(np.count_nonzero(df_non_nan.Check_FL)), len(df_non_nan)),
+        _format_test_count("Outlier", int(np.count_nonzero(Check_OU)), len(df_non_nan))]
 
     fig,ax=plt.subplots(6,1,figsize=(20,10),sharex=True)
     ax[0].plot(df_non_nan.Time,df_non_nan.Var,color='blue',label='Original Time series',linewidth=0.3)
@@ -518,15 +616,8 @@ def Final_Figure(file_name,Time,Var,Check_GR,Check_SP,Check_ROC,Check_FL,Check_O
     ax[5].plot(Time_OU_check, Var_OU_check, '.', color='grey',label='Outlier test detected values')
     ax[5].text(0.02, 0.9, nb_changes[5], transform=ax[5].transAxes, verticalalignment='top',bbox=dict(facecolor='white', alpha=0.8))
 
-    ylabels = {
-        'TEMP': '$T$ (°C)',
-        'CNDC': '$C$ (S m$^{-1}$)',
-        'DOX': 'Dissolved oxygen (ml l$^{-1}$)',
-        'PSAL': 'Practical salinity',
-    }
     for i in range(6):
-        if Type in ylabels:
-            ax[i].set_ylabel(ylabels[Type])
+        ax[i].set_ylabel(y_label)
         if i==5:
             ax[i].set_xlabel('Time')
 
@@ -537,10 +628,11 @@ def Final_Figure(file_name,Time,Var,Check_GR,Check_SP,Check_ROC,Check_FL,Check_O
 
 def QC_L1_netcdf(
     Time, Dict_Temp, Dict_Cnd, Dict_DOx, Dict_Sal, output_name, logger,
-    source_attrs=None,
+    source_attrs=None, metadata=None,
 ):
 
-    Path("Data_L1").mkdir(exist_ok=True)
+    output_dir = Path("outputs/L1/netcdf")
+    output_dir.mkdir(parents=True, exist_ok=True)
 
     data_vars = {}
     for Dict in [Dict_Temp, Dict_Cnd, Dict_DOx, Dict_Sal]:
@@ -561,9 +653,25 @@ def QC_L1_netcdf(
                 if "_QC" in Var:
                     ds_out[Var].attrs.pop("_Unsigned", None)
                     ds_out[Var].attrs.pop("_FillValue", None)
+    for name, (values, attrs) in (metadata or {}).items():
+        if isinstance(values, pd.Series):
+            values = np.asarray(values)
+            if len(values) != len(Time):
+                raise ValueError(
+                    "{} metadata length {} does not match output time length {}"
+                    .format(name, len(values), len(Time))
+                )
+            ds_out = ds_out.assign_coords({name: ("time", values)})
+        else:
+            ds_out = ds_out.assign_coords({name: values})
+        coordinate_attrs = dict(attrs)
+        coordinate_attrs.pop("_FillValue", None)
+        coordinate_attrs.pop("scale_factor", None)
+        coordinate_attrs.pop("add_offset", None)
+        ds_out[name].attrs.update(coordinate_attrs)
     ds_out.attrs.update(dict(source_attrs or {}))
 
-    output_path = "Data_L1/{}.nc".format(output_name)
+    output_path = output_dir / "{}.nc".format(output_name)
     ds_out.to_netcdf(output_path)
 
     print("Saved L1 NetCDF file")

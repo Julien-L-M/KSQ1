@@ -12,10 +12,11 @@ import re
 from pathlib import Path
 
 #Log file settings
-Path("Logs").mkdir(exist_ok=True)
+L1_LOG_DIR = Path("outputs/L1/logs")
+L1_LOG_DIR.mkdir(parents=True, exist_ok=True)
 
 logging.basicConfig(
-    filename="Logs/L1_QC_log.txt",
+    filename=str(L1_LOG_DIR / "L1_QC_log.txt"),
     filemode="w",
     level=logging.INFO,
     format="%(asctime)s - %(levelname)s - %(message)s"
@@ -25,7 +26,7 @@ logger = logging.getLogger()
 
 
 #Functions import
-from QC_L1_functions import ERDDAP_download, variables_extraction, sensor_ids_from_nc, consolidate_time_axis,Basic_stats,Gross_Range_test,Spike_test,Rate_of_Change_test,Flat_Line_test,Outlier_test,Final_Figure,QC_L1_netcdf,remove_duplicate_qc9,inspect_oxygen
+from QC_L1_functions import ERDDAP_download, variables_extraction, sensor_ids_from_nc, numeric_values_for_time, extract_l1_metadata, consolidate_time_axis,Basic_stats,Gross_Range_test,Spike_test,Rate_of_Change_test,Flat_Line_test,Outlier_test,Final_Figure,QC_L1_netcdf,remove_duplicate_qc9,inspect_oxygen
 
 #Settings
 GROSS_RANGE_LIMITS = {
@@ -45,7 +46,7 @@ OUTLIER_CONFIG = {
 DEFAULT_ERDDAP_URL = "https://erddap.emso.eu/erddap/tabledap/"
 
 DEFAULT_DATASET_ID = "E2M3A_2022"
-FIGURE_DIR = Path("Figures_L1")
+FIGURE_DIR = Path("outputs/L1/figures")
 # Accept common omissions, transpositions and repeated letters around DEPTH.
 DEPTH_TYPO_PATTERN = re.compile(r"^DEP(?:H|T|HT|T{1,2}H{1,2})$", re.IGNORECASE)
 
@@ -65,12 +66,65 @@ def find_depth_variable(file):
         return near_matches[0]
     return None
 
+
+def decode_time_axis(time_variable):
+    values = time_variable[:]
+    if np.issubdtype(np.asarray(values).dtype, np.datetime64):
+        return pd.to_datetime(values)
+
+    units = getattr(time_variable, "units", None)
+    if units:
+        decoded = nc.num2date(
+            values,
+            units=units,
+            calendar=getattr(time_variable, "calendar", "standard"),
+            only_use_cftime_datetimes=False,
+            only_use_python_datetimes=True,
+        )
+        return pd.to_datetime(decoded)
+
+    return pd.to_datetime(values, unit="s")
+
+
+def distinct_depth_values(values):
+    unique = []
+    for value in np.asarray(values, dtype=float):
+        if not np.isfinite(value):
+            continue
+        if not any(np.isclose(value, existing, rtol=0, atol=1e-6) for existing in unique):
+            unique.append(float(value))
+    return unique
+
+
+def ensure_single_depth(values):
+    depths = distinct_depth_values(values)
+    if len(depths) > 1:
+        raise ValueError(
+            "This file still contains multiple depths after filtering: {}. "
+            "L1 processes one depth per run. Rerun with --depth VALUE (in metres) "
+            "to select one depth."
+            .format(depths)
+        )
+
+
 ###Opening of the NetCDF file###
 if __name__ == '__main__':
 
-    parser = argparse.ArgumentParser(description="Download EMSO data and run L1 QC.")
-    parser.add_argument(
-        "--dataset-id", default=DEFAULT_DATASET_ID,
+    parser = argparse.ArgumentParser(
+        description=(
+            "Run L1 QC on one time series from one sensor at one depth. "
+            "A fixed-depth file, including scalar depth metadata, can be used directly."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    source_group = parser.add_mutually_exclusive_group()
+    source_group.add_argument(
+        "--input",
+        type=Path,
+        help="local NetCDF file to process instead of downloading",
+    )
+    source_group.add_argument(
+        "--dataset-id",
         help="EMSO ERDDAP tabledap dataset ID",
     )
     parser.add_argument(
@@ -83,72 +137,130 @@ if __name__ == '__main__':
     )
     parser.add_argument(
         "--sensor-id", default=None,
-        help="process only rows from this NetCDF sensor_id",
+        help="select one sensor when the file contains multiple sensor_id values",
     )
     parser.add_argument(
         "--depth", type=float, default=None,
-        help="process only rows at this depth in metres",
+        help="select one depth in metres from a file containing multiple depths",
+    )
+    parser.epilog = (
+        "Examples:\n"
+        "  python main_L1.py --input fixed_depth.nc\n"
+        "  python main_L1.py --input multi_depth.nc --depth 50\n"
+        "  python main_L1.py --input multi_sensor.nc --sensor-id SENSOR_1"
     )
     args = parser.parse_args()
 
     ERDDAP_url=args.erddap_url
-    file_name=args.dataset_id
+    if args.input is not None:
+        input_file = args.input.expanduser()
+        if not input_file.is_file():
+            parser.error("local NetCDF input file not found: {}".format(input_file))
+        file_name = input_file.stem
+        logger.info("Local NetCDF input: %s", input_file)
+    else:
+        file_name = args.dataset_id or DEFAULT_DATASET_ID
+        try:
+            input_file = ERDDAP_download(ERDDAP_url, file_name, logger)
+            logger.info("Downloaded file: %s", input_file)
+        except Exception as exc:
+            logger.error("Download failed for %s: %s", file_name, exc)
+            raise SystemExit(
+                "ERROR: download failed for {}: {}".format(file_name, exc)
+            ) from exc
+
     product_name = file_name
     if args.sensor_id:
         product_name += f"_{args.sensor_id}"
     if args.depth is not None:
         product_name += f"_{args.depth:g}m"
     logger.info("Dataset: %s", file_name)
-    try:
-        Downloaded_file=ERDDAP_download(ERDDAP_url,file_name, logger)
-        logger.info("Downloaded file: %s", Downloaded_file)
-    except Exception as exc:
-        logger.error("Download failed for %s: %s", file_name, exc)
-        raise SystemExit(f"ERROR: download failed for {file_name}: {exc}") from exc
-
-    files_nc = [str(Downloaded_file)]
+    files_nc = [str(input_file)]
 
     for file in files_nc:
-        ERRDAP_file=nc.Dataset(file)
+        input_dataset = nc.Dataset(file)
         row_mask = None
+
+        def input_error(message):
+            input_dataset.close()
+            parser.error(message)
+
+        Time = decode_time_axis(input_dataset.variables["time"])
         if args.sensor_id:
-            sensor_values = sensor_ids_from_nc(ERRDAP_file)
+            try:
+                sensor_values = sensor_ids_from_nc(input_dataset)
+            except ValueError as exc:
+                input_error(
+                    "{} Use --sensor-id only when sensor_id is present in the file."
+                    .format(exc)
+                )
             row_mask = sensor_values == args.sensor_id
             if not row_mask.any():
                 available = sorted(set(sensor_values))
-                raise ValueError(
-                    f"Sensor ID not found: {args.sensor_id}. Available IDs: {available}"
+                input_error(
+                    "Sensor ID '{}' was not found. Available sensor IDs: {}"
+                    .format(args.sensor_id, available)
                 )
             print(f"Filtering to sensor_id: {args.sensor_id}")
-        if args.depth is not None:
-            depth_name = find_depth_variable(ERRDAP_file)
-            if depth_name is None:
-                available = sorted(ERRDAP_file.variables)
-                raise ValueError(
-                    "The NetCDF file has no DEPTH variable or likely typo; "
-                    f"available variables: {available}"
+
+        depth_name = find_depth_variable(input_dataset)
+        depth_values = None
+        if depth_name is not None:
+            try:
+                depth_values = numeric_values_for_time(
+                    input_dataset.variables[depth_name], len(Time), "Depth",
+                    input_dataset.variables["time"].dimensions,
                 )
-            depth_values = np.asarray(ERRDAP_file[depth_name][:], dtype=float)
+            except ValueError as exc:
+                input_error(str(exc))
+
+        if args.depth is not None:
+            if depth_name is None:
+                available = sorted(input_dataset.variables)
+                input_error(
+                    "Cannot use --depth because no DEPTH variable was found. "
+                    "Check the file's depth variable name. Available variables: {}"
+                    .format(available)
+                )
             depth_mask = np.isclose(depth_values, args.depth, rtol=0, atol=1e-6)
+            available_values = depth_values if row_mask is None else depth_values[row_mask]
+            if not np.any(np.isclose(available_values, args.depth, rtol=0, atol=1e-6)):
+                available_depths = distinct_depth_values(available_values)
+                input_error(
+                    "No observations match depth {} m. Available depths for the "
+                    "selected sensor: {}"
+                    .format(args.depth, available_depths)
+                )
             row_mask = depth_mask if row_mask is None else row_mask & depth_mask
             if not row_mask.any():
-                available = sorted(set(depth_values[np.isfinite(depth_values)]))
-                raise ValueError(
-                    f"Depth not found: {args.depth}. Available depths: {available}"
-                )
+                input_error("No observations remain after selecting the requested sensor and depth.")
             print(f"Filtering to depth: {args.depth:g} m")
-        Time=pd.to_datetime(ERRDAP_file['time'][:],unit='s')
+
+        remaining_depths = (
+            depth_values if row_mask is None else depth_values[row_mask]
+        ) if depth_values is not None else np.asarray([])
+        try:
+            ensure_single_depth(remaining_depths)
+        except ValueError as exc:
+            input_error(str(exc))
+
+        metadata = extract_l1_metadata(
+            input_dataset, len(Time), row_mask=row_mask, depth_name=depth_name
+        )
         if row_mask is not None:
             Time = Time[row_mask]
         Dict_DOx, Dict_Temp, Dict_Cnd, Dict_Sal=variables_extraction(
-            ERRDAP_file, logger, row_mask=row_mask
+            input_dataset, logger, row_mask=row_mask
         )
 
         dictionaries = [Dict_DOx,Dict_Temp,Dict_Cnd,Dict_Sal]
         inspect_oxygen(Dict_DOx, "BEFORE DUPLICATE CLEANING")
-        Time = remove_duplicate_qc9(Time,dictionaries,ERRDAP_file,logger,row_mask=row_mask)
+        Time = remove_duplicate_qc9(
+            Time, dictionaries, input_dataset, logger,
+            row_mask=row_mask, depth_name=depth_name,
+        )
         inspect_oxygen(Dict_DOx, "AFTER DUPLICATE CLEANING")
-        Time = consolidate_time_axis(Time,dictionaries)
+        Time = consolidate_time_axis(Time,dictionaries,metadata=metadata)
 
         ###Basic statistics###
         for Var in Dict_DOx:
@@ -275,7 +387,7 @@ if __name__ == '__main__':
                     continue
                 print('Variable: {}'.format(Var))
                 print(Dict)
-                FIGURE_DIR.mkdir(exist_ok=True)
+                FIGURE_DIR.mkdir(parents=True, exist_ok=True)
                 figure_path = FIGURE_DIR / f"{product_name}_{Var}_L1_QC.png"
                 Final_Figure(product_name,Time,Dict[Var],Dict[Var + "_Check_GR"],Dict[Var + "_Check_SP"],Dict[Var + "_Check_ROC"],Dict[Var + "_Check_FL"],Dict[Var + "_Check_OU"],Type, logger, figure_path)
         if not args.no_figures:
@@ -288,6 +400,6 @@ if __name__ == '__main__':
         logger.info("Saved output: %s", output_name)
         QC_L1_netcdf(
             Time, Dict_Temp, Dict_Cnd, Dict_DOx, Dict_Sal, output_name, logger,
-            source_attrs=ERRDAP_file.__dict__,
+            source_attrs=input_dataset.__dict__, metadata=metadata,
         )
-        ERRDAP_file.close()
+        input_dataset.close()

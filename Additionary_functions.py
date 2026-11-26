@@ -237,11 +237,9 @@ def derive_psal_from_conductivity(ds):
     if matches_PSAL:
         return ds
     matches_CNDC= [name for name, data in ds.data_vars.items() if detect_parameter(name, data.attrs) == "CNDC"]
-    if matches_CNDC[0] is not None:
-        conductivity_name=matches_CNDC[0]
+    conductivity_name = matches_CNDC[0] if matches_CNDC else None
     matches_TEMP = [name for name, data in ds.data_vars.items() if detect_parameter(name, data.attrs) == "TEMP"]
-    if matches_TEMP[0] is not None:
-        temperature_name = matches_TEMP[0]
+    temperature_name = matches_TEMP[0] if matches_TEMP else None
     if conductivity_name is None or temperature_name is None:
         return ds
 

@@ -22,13 +22,13 @@ The automatic L2 workflow is primarily diagnostic: it identifies and documents p
 - `Additionary_functions.py`: supporting functions used by the L2 workflow, including deployment handling, reference matching, climatology access, practical-salinity derivation and output helpers.
 - `L2_plots.py`: L2 overview and drift plotting.
 - `L2 Scientific quality control template.docx`: scientific review template retained from master; it can guide expert decisions but is not read by the Python workflow.
-- `Data/`: local raw data while working; NetCDF contents are ignored by Git.
-- `Data_L1/`: L1 NetCDF inputs to L2; NetCDF contents are ignored by Git.
-- `Data_L2/`: generated L2 NetCDF files; ignored by Git.
-- `Figures_L2/`: generated L2 figures; ignored by Git.
-- `Figures_L1/`: generated L1 overview figures; ignored by Git.
-- `Logs/`: generated logs, QC summaries, diagnostic details and correction recommendations; ignored by Git.
-- `Data/*_template.csv`: blank input templates that may be copied and completed locally.
+- `data/input/`: raw NetCDF data and completed deployment/calibration/reference input files.
+- `data/templates/`: blank CSV templates to copy and complete; originals are kept unchanged.
+- `data/examples/`: optional synthetic input examples; they are not used automatically.
+- `outputs/L1/netcdf/`: generated L1 NetCDF files, used as inputs to L2.
+- `outputs/L1/figures/` and `outputs/L1/logs/`: generated L1 figures and logs.
+- `outputs/L2/netcdf/`: generated L2 NetCDF files.
+- `outputs/L2/figures/` and `outputs/L2/logs/`: generated L2 figures, summaries and diagnostic reports.
 
 Install the requirements in a virtual environment:
 
@@ -44,7 +44,7 @@ pressure or fixed-station depth and latitude metadata.
 
 ## Running the L1 workflow
 
-L1 can download a dataset from EMSO ERDDAP or process a NetCDF file already present in `Data/`.
+L1 downloads the selected dataset from EMSO ERDDAP into `data/input/`.
 
 ### 1. Choose the dataset and thresholds
 
@@ -63,19 +63,41 @@ You can change `DEFAULT_DATASET_ID` in the script or supply the dataset ID on th
 python main_L1.py --dataset-id YOUR_ERDDAP_DATASET_ID
 ```
 
+To process a local NetCDF file instead of downloading from ERDDAP, use `--input`:
+
+```powershell
+python main_L1.py --input data/examples/synthetic_data_example/synthetic_mooring.nc
+```
+
+The local source file is read without modification. L1 outputs use its filename stem and are saved under `outputs/L1/`. `--input` and `--dataset-id` cannot be used together. Local NetCDF time coordinates are decoded from their CF `units` and optional `calendar` attributes; if units are absent, values are interpreted as Unix seconds.
+
 The script downloads:
 
 ```text
 https://erddap.emso.eu/erddap/tabledap/YOUR_ERDDAP_DATASET_ID.nc
 ```
 
-If the download fails, L1 stops with an error and does not process another local dataset by accident. Use `--no-figures` when interactive L1 figures are not wanted.
+In ERDDAP mode, a failed download stops with an error; L1 does not fall back to a local file. Use `--no-figures` when interactive L1 figures are not wanted.
 
-Both L1 and L2 operate on one-dimensional, single time series. If a NetCDF
-file contains multiple instruments or depths, select one L1 series with
-`--sensor-id SENSOR_ID` and/or `--depth DEPTH_IN_METRES`. L1 accepts the
-standard `DEPTH` variable name and the legacy `DEPH` spelling; likely depth
-name typos are reported when filtering.
+Each L1 run processes one time series from one sensor at one depth. A file that
+already contains a single fixed-depth series can be used directly, including
+when its depth is stored as one scalar value; `--depth` is not needed in that
+case. If a file contains multiple sensors, select one with `--sensor-id
+SENSOR_ID`. If it contains multiple depths, select one with `--depth
+DEPTH_IN_METRES`. Use both options when the file contains multiple sensors and
+multiple depths. For example:
+
+```powershell
+python main_L1.py --input fixed_depth.nc
+python main_L1.py --input profile.nc --depth 50
+python main_L1.py --input multi_sensor.nc --sensor-id SENSOR_1
+python main_L1.py --input combined.nc --sensor-id SENSOR_1 --depth 50
+```
+
+`--depth` uses metres. L1 accepts the standard `DEPTH` variable name and the
+legacy `DEPH` spelling; likely depth-name typos are reported. L1 checks the
+selected input before combining repeated timestamps. If more than one depth
+remains, it stops and asks you to select one with `--depth`.
 
 ### 2. L1 variables and checks
 
@@ -86,7 +108,11 @@ L1 identifies the following seawater variables from their NetCDF names and metad
 - practical salinity (`PSAL`);
 - dissolved oxygen (`DOX` or `DOXY`).
 
-It excludes unrelated variables such as temperature-of-analysis fields. Before running the checks, L1 removes rows with no supported seawater observations and consolidates exact duplicate timestamps. It stops if duplicate timestamps contain conflicting values rather than choosing one silently.
+It excludes unrelated variables such as temperature-of-analysis fields.
+Before running the checks, L1 confirms that no more than one depth remains,
+removes rows with no supported seawater observations and consolidates exact
+duplicate timestamps. It stops if duplicate timestamps contain conflicting
+values rather than choosing one silently.
 
 L1 prints basic statistics and then runs these QC steps for each supported variable:
 
@@ -105,10 +131,10 @@ If the source variable has no matching QC variable, the current L1 workflow star
 The L1 NetCDF is saved as:
 
 ```text
-Data_L1/YOUR_ERDDAP_DATASET_ID_L1_QC.nc
+outputs/L1/netcdf/YOUR_ERDDAP_DATASET_ID_L1_QC.nc
 ```
 
-It contains the supported seawater variables and their source QC flags, the final `*_QC_L1` flags, and the flag state after each individual L1 test. Source dataset and variable metadata are retained where possible. The single-run text log is written to `Logs/L1_QC_log.txt`.
+It contains the supported seawater variables and their source QC flags, the final `*_QC_L1` flags, and the flag state after each individual L1 test. Depth, pressure, latitude and longitude variables are retained as metadata when present; time-varying metadata follows the same sensor/depth filtering, observation filtering and duplicate handling as the seawater data. Source dataset and variable metadata are retained where possible. The single-run text log is written to `outputs/L1/logs/L1_QC_log.txt`.
 
 ## What the L2 script does
 
@@ -133,7 +159,9 @@ A disabled check and a check without usable evidence are recorded as `not_evalua
 
 ### 1. Minimal steps to run L2
 
-1. Put the L1 NetCDF in `Data_L1/`.
+The checked-in `L2_config.py` is currently set up for the synthetic example under `data/examples/synthetic_data_example/`. Before processing real observations, update `L1_FILE`, `DEPLOYMENT_HISTORY_FILE`, `CALIBRATION_FILE`, and the input file paths in `L2_CHECKS`; review all thresholds for the relevant site and instrument.
+
+1. Put the L1 NetCDF in `outputs/L1/netcdf/`, or provide its path with `--input`.
 2. Open `L2_config.py` and set `L1_FILE`, or pass the file with `--input`.
 3. Check `DEPLOYMENT_HISTORY_FILE` and the deployment information.
 4. In `L2_CHECKS`, enable only the scientific checks that are appropriate for the parameter and site. Review their input files, thresholds and time tolerances.
@@ -141,16 +169,16 @@ A disabled check and a check without usable evidence are recorded as `not_evalua
 6. Validate everything without writing outputs:
 
 ```powershell
-python main_L2.py --input Data_L1/your_dataset_L1_QC.nc --validate-only
+python main_L2.py --input outputs/L1/netcdf/your_dataset_L1_QC.nc --validate-only
 ```
 
 7. Read the printed summary. When it is correct, create the product:
 
 ```powershell
-python main_L2.py --input Data_L1/your_dataset_L1_QC.nc
+python main_L2.py --input outputs/L1/netcdf/your_dataset_L1_QC.nc
 ```
 
-8. Inspect every figure in `Figures_L2/` and the dataset summary in `Logs/` before using the NetCDF in `Data_L2/`.
+8. Inspect every figure in `outputs/L2/figures/` and the dataset summary in `outputs/L2/logs/` before using the NetCDF in `outputs/L2/netcdf/`.
 
 Use `--no-figures` only when figures are intentionally unnecessary. Use `--show-figures` to display figures while also saving them.
 
@@ -158,7 +186,7 @@ Use `--no-figures` only when figures are intentionally unnecessary. Use `--show-
 
 L2 performs the main scientific diagnostics separately for each deployment.
 
-`Data/deployment_history.csv` identifies the periods associated with individual deployments. This separation is particularly important for drift and reference comparisons because different deployments may involve different sensors, calibrations or instrument behaviour.
+`data/input/deployment_history.csv` identifies the periods associated with individual deployments. This separation is particularly important for drift and reference comparisons because different deployments may involve different sensors, calibrations or instrument behaviour.
 
 The deployment identifier is retained in the detailed diagnostic outputs so that scientific evidence and recommendations can be traced back to the corresponding deployment.
 
@@ -166,7 +194,7 @@ The deployment identifier is retained in the detailed diagnostic outputs so that
 
 #### Calibration correction
 
-Calibration information can be supplied through `Data/calibration_template.csv`. Each row targets an exact NetCDF variable such as `DOXY`, or the parameter name `TEMP`, `PSAL` or `DOX`.
+Calibration information can be supplied through a completed CSV in `data/input/`. Each row targets an exact NetCDF variable such as `DOXY`, or the parameter name `TEMP`, `PSAL` or `DOX`. Blank templates are in `data/templates/`.
 
 The current workflow treats these values as `scientific evidence for expert review`. Calibration offsets and drift information are reported in the detailed diagnostic table and correction recommendations but are not automatically applied to the observations. 
 
@@ -293,6 +321,8 @@ Drift evidence is reported separately because drift is time-dependent and should
 
 Known calibration information is also retained as independent evidence.
 
+**Expert review and approved changes:** L2 produces an automated assessment and recommendations; it does not apply expert decisions. After reviewing the QC summary, diagnostic evidence, recommendations, and figures, a qualified reviewer records approved changes with their scope, rationale, units, reviewer, and date.
+
 Climatology is not used to propose a numerical correction because a climatological anomaly may represent genuine oceanographic variability.
 
 ### 5 Diagnostic details
@@ -337,13 +367,13 @@ A concise table with one row per variable, deployment and test/action, including
 
 ### Diagnostic details
 
-`Logs/<L1_FILE_STEM>_diagnostic_details.csv`
+`outputs/L2/logs/<L1_FILE_STEM>_diagnostic_details.csv`
 
 Contains the individual scientific evidence used by the L2 analysis.
 
 ### Correction recommendations
 
-`Logs/<L1_FILE_STEM>_correction_recommendations.csv`
+`outputs/L2/logs/<L1_FILE_STEM>_correction_recommendations.csv`
 
 Provides a compact expert-review summary based on reference comparisons, drift diagnostics and available calibration information.
 
@@ -351,11 +381,11 @@ Recommendations are advisory and do not imply that a numerical correction has be
 
 ### L2 NetCDF
 
-The processed product is written to `Data_L2/`.
+The processed product is written to `outputs/L2/netcdf/`.
 
 ### Figures
 
-Overview figures are written to `Figures_L2/`.
+Overview figures are written to `outputs/L2/figures/`.
 
 They show the L1 and L2 series, final QC information and the results of the individual scientific diagnostics. Independent reference measurements and nearby reference evidence can also be displayed to support expert interpretation.
 
@@ -366,14 +396,13 @@ Additional drift figures summarize estimated drift by deployment and, where appr
 This example enables a diagnostic-only January climatology check and a reference comparison for temperature. The thresholds are examples, not repository recommendations.
 
 ```python
-L1_FILE = Path("Data_L1/site_2025_L1_QC.nc")
-CALIBRATION_FILE = Path("Data/calibration_site_2025.csv")
-MANUAL_DECISIONS_FILE = None
+L1_FILE = Path("outputs/L1/netcdf/site_2025_L1_QC.nc")
+CALIBRATION_FILE = "data/input/calibration_site_2025.csv"
 
 L2_CHECKS["TEMP"]["climatology"] = {
     "enabled": True,
     "depth": 350.0,
-    "file": "Data/climatology_site.csv",
+    "file": "data/input/climatology_site.csv",
     "max_relerr": 0.3,
     "max_abs_anomaly": 0.5,
     "qc_on_fail": "suspect",
@@ -381,7 +410,7 @@ L2_CHECKS["TEMP"]["climatology"] = {
 
 L2_CHECKS["TEMP"]["reference"] = {
     "enabled": True,
-    "file": "Data/reference_site_2025.csv",
+    "file": "data/input/reference_site_2025.csv",
     "time_tolerance": "12h",
     "max_abs_difference": 0.05,
     "qc_on_fail": "suspect",
@@ -389,7 +418,7 @@ L2_CHECKS["TEMP"]["reference"] = {
 
 L2_CHECKS["TEMP"]["drift"] = {
     "enabled": True,
-    "reference_file": "Data/reference_site_2025.csv",
+    "reference_file": "data/input/reference_site_2025.csv",
     "deployment_margin": "3D",
     "time_tolerance": "3D",
     "min_points": 2,

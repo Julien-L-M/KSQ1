@@ -11,6 +11,12 @@ from Additionary_functions import (validate_time_series,matched_reference_rows,l
 from L2_config import DEPLOYMENT_HISTORY_FILE,L2_CHECKS,FIGURE_DIR
 from Additionary_functions import data_variables, reference_table
 
+
+def _count_label(label, count, denominator):
+    percentage = 100.0 * count / denominator if denominator else 0.0
+    return "{} ({}) [{:.1f}%]".format(label, count, percentage)
+
+
 def create_l2_overview_plot(dataset, variable, dataset_name, details=None):
     """
     Create one overview figure for an L2 variable.
@@ -22,6 +28,7 @@ def create_l2_overview_plot(dataset, variable, dataset_name, details=None):
     l1 = np.asarray(dataset[variable].values, dtype=float)
     l2 = np.asarray(dataset["{}_L2".format(variable)].values, dtype=float)
     qc_l2 = np.asarray(dataset["{}_QC_L2".format(variable)].values)
+    parameter = detect_parameter(variable, dataset[variable].attrs)
 
 ### L1 QC ###
     qc_source = dataset["{}_QC_L2".format(variable)].attrs["L1_qc_source"]
@@ -32,7 +39,14 @@ def create_l2_overview_plot(dataset, variable, dataset_name, details=None):
 
 ### Individual L2 checks ###
     checks = {}
-    check_variables = {"Climatology": "{}_L2_climatology_check".format(variable),"Reference comparison": "{}_L2_reference_check".format(variable),"Drift": "{}_L2_drift_check".format(variable),"Adaptation": "{}_L2_adaptation_check".format(variable),}
+    check_variables = {
+        "Climatology": "{}_L2_climatology_check".format(variable),
+        "Reference comparison": "{}_L2_reference_check".format(variable),
+        "Drift": "{}_L2_drift_check".format(variable),
+    }
+    if parameter == "DOX":
+        check_variables["Adaptation"] = "{}_L2_adaptation_check".format(variable)
+
     for label, name in check_variables.items():
         if name in dataset:
             checks[label] = np.asarray(dataset[name].values)
@@ -71,27 +85,34 @@ def create_l2_overview_plot(dataset, variable, dataset_name, details=None):
     figure, axes = plt.subplots(n_panels,1,figsize=(16, 3 + 2.2 * n_panels),sharex=True,)
 
     ### 1. Main L1/L2 time series ###
-    axes[0].plot(time,l1,linewidth=0.6,color="0.75",label="L1")
+    axes[0].plot(time,l1,linewidth=1.2,color="0.75",label="L1")
 
     if deployment_list:
         for deployment in deployment_list:
             selected = deployment_ids == deployment
-            axes[0].plot(time[selected],l2[selected],linewidth=0.9,color=deployment_colors[deployment])
+            axes[0].plot(time[selected],l2[selected],linewidth=1.4,color=deployment_colors[deployment])
     else:
-        axes[0].plot(time,l2,linewidth=0.8,label="L2")
+        axes[0].plot(time,l2,linewidth=1.4,label="L2")
 
     if corrected.any():
-        axes[0].plot(time[corrected],l2[corrected],".",markersize=4,color="black",label="Corrected ({})".format(corrected.sum()),)
+        axes[0].plot(
+            time[corrected],
+            l2[corrected],
+            ".",
+            markersize=7,
+            color="black",
+            label=_count_label("Corrected", int(corrected.sum()), len(time)),
+        )
 
 ### Matched independent references ###
     if not matched_references.empty:
-        axes[0].scatter(matched_references["comparison_time"],matched_references["comparison_value"],marker="X",s=75,color="orange",edgecolors="black",
-                        linewidths=0.8,zorder=10,label="Matched references ({})".format(len(matched_references)))
+        axes[0].scatter(matched_references["comparison_time"],matched_references["comparison_value"],marker="X",s=120,color="orange",edgecolors="black",
+                        linewidths=1.2,zorder=10,label="Matched references ({})".format(len(matched_references)))
 
     ### Nearby but unmatched references ###
     if not near_references.empty:
-        axes[0].scatter(near_references["comparison_time"],near_references["comparison_value"],marker="D",s=45,facecolors="none",edgecolors="blue",
-                        linewidths=1.3,zorder=9,label="Nearby unmatched references ({})".format(len(near_references)))
+        axes[0].scatter(near_references["comparison_time"],near_references["comparison_value"],marker="D",s=75,facecolors="none",edgecolors="blue",
+                        linewidths=1.6,zorder=9,label="Nearby unmatched references ({})".format(len(near_references)))
 
     axes[0].set_title("{} — {} — L2 scientific QC".format(dataset_name,variable))
     axes[0].legend(loc="best")
@@ -106,29 +127,54 @@ def create_l2_overview_plot(dataset, variable, dataset_name, details=None):
         failed = check == 2
 
         ### Background time series ###
-        axis.plot(time,l2,linewidth=0.5,color="0.80")
+        axis.plot(time,l2,linewidth=1.0,color="0.80")
+        tested_count = int(np.count_nonzero(passed | failed))
 
         ### Not evaluated ###
         if not_evaluated.any():
-            axis.plot(time[not_evaluated],l2[not_evaluated],".",markersize=2,color="0.60",label="Not evaluated ({})".format(not_evaluated.sum()))
+            count = int(not_evaluated.sum())
+            axis.plot(
+                time[not_evaluated],
+                l2[not_evaluated],
+                ".",
+                markersize=4,
+                color="0.60",
+                label=_count_label("Not evaluated", count, len(time)),
+            )
 
         ### Passed ###
         if passed.any():
-            axis.plot(time[passed],l2[passed],".",markersize=2,color="tab:green",label="Passed ({})".format(passed.sum()))
+            count = int(passed.sum())
+            axis.plot(
+                time[passed],
+                l2[passed],
+                ".",
+                markersize=4,
+                color="tab:green",
+                label=_count_label("Passed", count, tested_count),
+            )
 
         ### Failed ###
         if failed.any():
-            axis.plot(time[failed],l2[failed],".",markersize=4,color="tab:red",label="Failed ({})".format(failed.sum()))
+            count = int(failed.sum())
+            axis.plot(
+                time[failed],
+                l2[failed],
+                ".",
+                markersize=6,
+                color="tab:red",
+                label=_count_label("Failed", count, tested_count),
+            )
 
         ### References on reference-comparison panel ###
         if label == "Reference comparison":
             if not near_references.empty:
-                axis.scatter(near_references["comparison_time"],near_references["comparison_value"],marker="D",s=45,facecolors="none",edgecolors="blue",
-                             linewidths=1.3,zorder=8,label="Nearby unmatched references ({})".format(len(near_references)))
+                axis.scatter(near_references["comparison_time"],near_references["comparison_value"],marker="D",s=75,facecolors="none",edgecolors="blue",
+                             linewidths=1.6,zorder=8,label="Nearby unmatched references ({})".format(len(near_references)))
 
             if not matched_references.empty:
-                axis.scatter(matched_references["comparison_time"],matched_references["comparison_value"],marker="X",s=80,color="orange",edgecolors="black",
-                             linewidths=0.8,zorder=10,label="Matched references ({})".format(len(matched_references)))
+                axis.scatter(matched_references["comparison_time"],matched_references["comparison_value"],marker="X",s=120,color="orange",edgecolors="black",
+                             linewidths=1.2,zorder=10,label="Matched references ({})".format(len(matched_references)))
 
         axis.set_title("{} check".format(label))
         axis.legend(loc="best", ncol=3)
@@ -136,27 +182,54 @@ def create_l2_overview_plot(dataset, variable, dataset_name, details=None):
     ### Final QC panel ###
     final_qc_axis = axes[1 + len(checks)]
 
-    qc_styles = {0: ("no QC", "0.5", "."),1: ("good", "tab:green", "."),2: ("probably good", "tab:blue", "."),3: ("suspect", "tab:orange", "."),
-                 4: ("bad", "tab:red", "x"),5: ("changed", "tab:olive", "."),7: ("nominal", "tab:cyan", "."),8: ("interpolated", "tab:purple", "."),9: ("missing", "0.2", "x")}
+    qc_styles = {
+        9: ("missing", "0.2", "x"),
+        0: ("no QC", "0.5", "."),
+        1: ("good", "tab:green", "."),
+        2: ("probably good", "tab:blue", "."),
+        3: ("suspect", "tab:orange", "."),
+        4: ("bad", "tab:red", "x"),
+        5: ("changed", "tab:olive", "."),
+        7: ("nominal", "tab:cyan", "."),
+        8: ("interpolated", "tab:purple", "."),
+    }
 
-    final_qc_axis.plot(time,l2,linewidth=0.4,color="0.75")
+    final_qc_axis.plot(time,l2,linewidth=0.8,color="0.75")
 
     for flag, (label, color, marker) in qc_styles.items():
         selected = ((qc_l2 == flag)& np.isfinite(l2))
         if not selected.any():
             continue
-        final_qc_axis.plot(time[selected],l2[selected],marker,markersize=4,color=color,label="QC {}: {} ({})".format(flag,label,selected.sum()))
+        final_qc_axis.plot(
+            time[selected],
+            l2[selected],
+            marker,
+            markersize=6,
+            color=color,
+            label=_count_label(
+                "QC {}: {}".format(flag, label),
+                int(selected.sum()),
+                len(time),
+            ),
+        )
 
     final_qc_axis.set_title("Final QC_L2 flags")
     final_qc_axis.legend(loc="best", ncol=2)
 
     ### QC changes panel ###
     qc_change_axis = axes[2 + len(checks)]
-    qc_change_axis.plot(time,qc_l1,".",markersize=3,label="QC_L1")
-    qc_change_axis.plot(time,qc_l2,".",markersize=3,label="QC_L2")
+    qc_change_axis.plot(time,qc_l1,".",markersize=5,label="QC_L1")
+    qc_change_axis.plot(time,qc_l2,".",markersize=5,label="QC_L2")
 
     if qc_changed.any():
-        qc_change_axis.plot(time[qc_changed],qc_l2[qc_changed],"o",fillstyle="none",markersize=6,label="Changed ({})".format(qc_changed.sum()))
+        qc_change_axis.plot(
+            time[qc_changed],
+            qc_l2[qc_changed],
+            "o",
+            fillstyle="none",
+            markersize=8,
+            label=_count_label("Changed", int(qc_changed.sum()), len(time)),
+        )
 
     qc_change_axis.set_title("Changes from QC_L1 to QC_L2")
     qc_change_axis.set_ylabel("QC flag")
@@ -322,11 +395,11 @@ def save_drift_deployment_plot(variable,parameter,data,values,config,deployment_
 
 ### Figure ###
     fig, ax = plt.subplots(figsize=(8, 5))
-    ax.scatter(all_elapsed_days[keep],residuals_all[keep],label="Accepted references",zorder=3)
+    ax.scatter(all_elapsed_days[keep],residuals_all[keep],s=85,label="Accepted references",zorder=3)
     if np.any(~keep):
-        ax.scatter(all_elapsed_days[~keep],residuals_all[~keep],marker="x",s=70,label="Rejected outliers",zorder=4)
-    ax.plot(fit_x,fit_y,linewidth=2,label="Linear drift fit",zorder=2)
-    ax.axhline(0,linewidth=1,linestyle="--")
+        ax.scatter(all_elapsed_days[~keep],residuals_all[~keep],marker="x",s=95,label="Rejected outliers",zorder=4)
+    ax.plot(fit_x,fit_y,linewidth=2.5,label="Linear drift fit",zorder=2)
+    ax.axhline(0,linewidth=1.4,linestyle="--")
 
     units = str(data.attrs.get("units", ""))
     ax.set_xlabel("Days from first accepted reference")
@@ -435,8 +508,8 @@ def save_drift_overview_plot(details,variable,output_path,show=False):
 
     fig, ax = plt.subplots(figsize=(10, 5))
     x = np.arange(len(drift))
-    ax.scatter(x,drift["estimated_total_drift"],s=60,zorder=3)
-    ax.axhline(0,linestyle="--",linewidth=1)
+    ax.scatter(x,drift["estimated_total_drift"],s=85,zorder=3)
+    ax.axhline(0,linestyle="--",linewidth=1.4)
     ax.set_xticks(x)
     ax.set_xticklabels(drift["deployment_id"],rotation=45,ha="right")
     ax.set_ylabel("Estimated total drift")

@@ -1,0 +1,2 @@
+variable,start_time,end_time,offset,drift_per_day,units,source,comment
+PSAL,2024-03-04,2024-05-01 23:00:00,0.09,0.0,1,Synthetic calibration,Observed minus clean nominal offset
