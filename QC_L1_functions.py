@@ -213,78 +213,111 @@ def variables_extraction(file, logger, row_mask=None):
     return Dict_DOx, Dict_Temp, Dict_Cnd, Dict_Sal
 
 def consolidate_time_axis(Time, dictionaries, metadata=None):
-    """Keep water rows and merge only identical finite values at each timestamp."""
+    """
+    Keep rows containing at least one finite supported seawater value and consolidate duplicate timestamps only when necessary.
+
+    For each variable:
+    - if a timestamp occurs only once, keep the value directly;
+    - if a timestamp occurs multiple times, allow only identical finite values;
+    - if conflicting finite values exist at the same timestamp, raise an error.
+
+    """
+
     times = pd.DatetimeIndex(pd.to_datetime(Time))
-    data_series = [
-        series
-        for dictionary in dictionaries
-        for name, series in dictionary.items()
-        if "_QC" not in name
-    ]
+
+    data_series = [series for dictionary in dictionaries for name, series in dictionary.items() if "_QC" not in name]
     if not data_series:
         raise ValueError("No supported seawater variables were found")
-    relevant = np.zeros(len(times), dtype=bool)
+
+    relevant = np.zeros(len(times),dtype=bool)
     for series in data_series:
         relevant |= np.isfinite(np.asarray(series, dtype=float))
     if not relevant.any():
         raise ValueError("Supported seawater variables contain no finite observations")
     selected_times = times[relevant]
 
+    if not selected_times.duplicated().any():
+        for dictionary in dictionaries:
+            for name, series in list(dictionary.items()):
+                attrs = dict(getattr(series, "attrs", {}))
+                selected_values = np.asarray(series)[relevant]
+                new_series = pd.Series(selected_values,name=name)
+                new_series.attrs = attrs
+                dictionary[name] = new_series
+
+        # Time-dependent metadata
+        for name, (series,attrs) in (metadata or {}).items():
+            if not isinstance(series,pd.Series):
+                continue
+            selected_values = np.asarray(series)[relevant]
+            new_series = pd.Series(selected_values,name=name)
+            new_series.attrs = dict(attrs)
+            metadata[name] = (new_series,attrs)
+        return selected_times
+
     for dictionary in dictionaries:
         for name, series in list(dictionary.items()):
-            selected = pd.Series(np.asarray(series)[relevant], index=selected_times)
+            attrs = dict(getattr(series, "attrs", {}))
+            selected = pd.Series(np.asarray(series)[relevant],index=selected_times,name=name)
+            grouped = selected.groupby(level=0,sort=True,)
 
-            def one_value(group):
-                values = pd.unique(group.dropna())
-                if len(values) > 1:
-                    raise ValueError(
-                        f"Conflicting {name} values at timestamp {group.name}"
-                    )
-                return values[0] if len(values) else np.nan
+            # Number of distinct finite values at each timestamp
+            n_unique = grouped.nunique(dropna=True)
 
-            print("\n========== CONSOLIDATION DEBUG ==========")
-            print("Variable:", name)
-            print("Selected type:", type(selected))
-            print("Number of rows:", len(selected))
-            print("Index names:", selected.index.names)
-            print("Index levels:", selected.index.nlevels)
-            print("Duplicate indexes:", selected.index.duplicated().sum())
+            conflicts = n_unique > 1
+            if conflicts.any():
+                bad_timestamp = (conflicts[conflicts].index[0])
+                bad_values = (selected.loc[bad_timestamp])
+                if not isinstance(bad_values,pd.Series,):
+                    bad_values = pd.Series([bad_values])
 
-            for timestamp, group in selected.groupby(level=0, sort=True):
-                values = group.dropna().unique()
-                if len(values) > 1:
-                    raise ValueError(f"Conflicting {name} values at timestamp {timestamp}\n"
-                        f"Values:, {values}\n"
-                        f"Observations: {group}\n"
-                                     f"The source dataset contains multiple different values for the same timestamp. Check the original ERDDAP records, sensor IDs and sampling configuration.")
-            print("=========================================")
+                finite_values = pd.unique(bad_values.dropna())
 
-            consolidated = selected.groupby(level=0, sort=True).agg(one_value)
-            consolidated.name = name
-            consolidated.attrs = dict(series.attrs)
-            dictionary[name] = consolidated.reset_index(drop=True)
-            dictionary[name].attrs = dict(consolidated.attrs)
+                raise ValueError(f"Conflicting {name} values "
+                    f"at timestamp {bad_timestamp}\n"
+                    f"Values: {finite_values}\n"
+                    "The source dataset contains "
+                    "multiple different finite values "
+                    "for the same timestamp. "
+                    "Check the original ERDDAP records, "
+                    "sensor IDs and sampling configuration.")
 
-    for name, (series, attrs) in (metadata or {}).items():
-        if not isinstance(series, pd.Series):
+            # Since all finite values are identical,
+            # first() is sufficient.
+            consolidated = grouped.first()
+            new_series = consolidated.reset_index(drop=True)
+
+            new_series.name = name
+            new_series.attrs = attrs
+            dictionary[name] = new_series
+
+    for name, (series,attrs) in (metadata or {}).items():
+        if not isinstance(series,pd.Series):
             continue
-        selected = pd.Series(np.asarray(series)[relevant], index=selected_times)
+        selected = pd.Series(np.asarray(series)[relevant],index=selected_times,name=name)
+        grouped = selected.groupby(level=0,sort=True)
+        n_unique = grouped.nunique(dropna=True)
+        conflicts = n_unique > 1
+        if conflicts.any():
+            bad_timestamp = (conflicts[conflicts].index[0])
+            bad_values = (selected.loc[bad_timestamp])
+            if not isinstance(bad_values,pd.Series):
+                bad_values = pd.Series([bad_values])
+            finite_values = pd.unique(bad_values.dropna())
 
-        def one_metadata_value(group):
-            values = pd.unique(group.dropna())
-            if len(values) > 1:
-                raise ValueError(
-                    "Conflicting {} metadata at timestamp {} while combining "
-                    "duplicate observations; select one sensor or check the source file."
-                    .format(name, group.name)
-                )
-            return values[0] if len(values) else np.nan
+            raise ValueError(f"Conflicting {name} metadata "
+                f"at timestamp {bad_timestamp}\n"
+                f"Values: {finite_values}\n"
+                "Select one sensor or check "
+                "the source file.")
 
-        consolidated = selected.groupby(level=0, sort=True).agg(one_metadata_value)
-        consolidated.name = name
-        metadata[name] = (consolidated.reset_index(drop=True), attrs)
+        consolidated = grouped.first()
+        new_series = consolidated.reset_index(drop=True)
+        new_series.name = name
+        new_series.attrs = dict(attrs)
 
-    return pd.DatetimeIndex(selected_times.unique()).sort_values()
+        metadata[name] = (new_series,attrs)
+    return (selected_times.unique().sort_values())
 
 
 def remove_duplicate_qc9(
