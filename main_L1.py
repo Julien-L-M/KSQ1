@@ -386,7 +386,7 @@ if __name__ == '__main__':
                 if "_QC" in Var or "Check" in Var:
                     continue
                 print('Variable: {}'.format(Var))
-                print(Dict)
+                
                 FIGURE_DIR.mkdir(parents=True, exist_ok=True)
                 figure_path = FIGURE_DIR / f"{product_name}_{Var}_L1_QC.png"
                 Final_Figure(product_name,Time,Dict[Var],Dict[Var + "_Check_GR"],Dict[Var + "_Check_SP"],Dict[Var + "_Check_ROC"],Dict[Var + "_Check_FL"],Dict[Var + "_Check_OU"],Type, logger, figure_path)
